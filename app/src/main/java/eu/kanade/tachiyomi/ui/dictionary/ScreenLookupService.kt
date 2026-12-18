@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.ui.dictionary
 
 import android.app.Notification
+import chimahon.ocr.live.LiveBox
 import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
@@ -79,6 +80,7 @@ import kotlin.math.roundToInt
 
 object ScreenLookupServiceState {
     val isRunning = MutableStateFlow(false)
+    val liveReading = MutableStateFlow(false)
     var isEntryInProgress = false
 }
 
@@ -102,6 +104,8 @@ class ScreenLookupService : Service() {
     @Volatile private var imageReader: ImageReader? = null
     @Volatile private var virtualDisplay: VirtualDisplay? = null
     @Volatile private var virtualDisplaySize: CaptureSize? = null
+    private var live: LiveReadingSession? = null
+    private var resizeJob: Job? = null
     private var lastCaptureError: String? = null
     private var floatingButton: View? = null
     private var floatingButtonParams: WindowManager.LayoutParams? = null
@@ -123,7 +127,9 @@ class ScreenLookupService : Service() {
     @Volatile private var historyLimit = SCREEN_OCR_HISTORY_DEFAULT_LIMIT
     private val closeSystemDialogsReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (Intent.ACTION_CLOSE_SYSTEM_DIALOGS == intent.action) {
+            if (Intent.ACTION_SCREEN_OFF == intent.action && live != null) {
+                stopSelf()
+            } else if (Intent.ACTION_CLOSE_SYSTEM_DIALOGS == intent.action) {
                 overlayController?.dismiss()
             }
         }
@@ -132,7 +138,11 @@ class ScreenLookupService : Service() {
         override fun onDisplayAdded(displayId: Int) {}
         override fun onDisplayRemoved(displayId: Int) {}
         override fun onDisplayChanged(displayId: Int) {
-            if (displayId == Display.DEFAULT_DISPLAY) clampFloatingButton()
+            if (displayId != Display.DEFAULT_DISPLAY) return
+            clampFloatingButton()
+            if (live != null && virtualDisplay != null && virtualDisplaySize != captureSize()) {
+                resizeVirtualDisplay(captureSize())
+            }
         }
     }
     private val windowManager: WindowManager
@@ -143,7 +153,7 @@ class ScreenLookupService : Service() {
         ContextCompat.registerReceiver(
             this,
             closeSystemDialogsReceiver,
-            IntentFilter(Intent.ACTION_CLOSE_SYSTEM_DIALOGS),
+            IntentFilter(Intent.ACTION_CLOSE_SYSTEM_DIALOGS).apply { addAction(Intent.ACTION_SCREEN_OFF) },
             ContextCompat.RECEIVER_EXPORTED,
         )
         runCatching {
@@ -165,7 +175,7 @@ class ScreenLookupService : Service() {
             ) { enabled, limit -> enabled to limit }
                 .collect { (enabled, limit) ->
                     historyEnabled = enabled
-                    setSilentButtonVisible(enabled)
+                    setSilentButtonVisible(enabled && live == null)
                     historyLimit = limit.coerceIn(SCREEN_OCR_HISTORY_MIN_LIMIT, SCREEN_OCR_HISTORY_MAX_LIMIT)
                     if (enabled) {
                         historyStore.setLimit(historyLimit)
@@ -199,12 +209,32 @@ class ScreenLookupService : Service() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
+                if (projection != null) return START_NOT_STICKY
                 startLookupForeground()
+                if (intent.getBooleanExtra(EXTRA_LIVE_READING, false)) {
+                    val service = LiveReadingAccessibilityService.connected.value
+                    if (service == null) {
+                        stopLive(R.string.live_reading_stopped)
+                        return START_NOT_STICKY
+                    }
+                    live = LiveReadingSession(
+                        context = this,
+                        accessibility = service,
+                        buttonBounds = ::liveButtonBounds,
+                        showPopup = { lookup, bitmap ->
+                            setFloatingButtonVisible(false)
+                            ensureOverlayController().showLive(lookup, bitmap)
+                        },
+                        stop = ::stopLive,
+                    )
+                }
                 if (!startProjection(resultCode, resultData)) {
                     stopSelf()
                     return START_NOT_STICKY
                 }
                 showFloatingButton()
+                live?.bind(imageReader)
+                ScreenLookupServiceState.liveReading.value = live != null
                 ScreenLookupServiceState.isRunning.value = true
                 ScreenLookupTileService.requestUpdate(this)
             }
@@ -218,6 +248,10 @@ class ScreenLookupService : Service() {
     override fun onDestroy() {
         runCatching { getSystemService<DisplayManager>()?.unregisterDisplayListener(displayListener) }
         runCatching { unregisterReceiver(closeSystemDialogsReceiver) }
+        resizeJob?.cancel()
+        live?.close()
+        live = null
+        ScreenLookupServiceState.liveReading.value = false
         captureJob?.cancel()
         clearPendingSilentCaptures()
         silentCaptureChannel.close()
@@ -292,13 +326,28 @@ class ScreenLookupService : Service() {
                 scope.launch { stopSelf() }
             }
 
-            // onCapturedContentResize intentionally not overridden.
-            // Android 16 fires this callback in a storm during VirtualDisplay
-            // setup before createVirtualDisplay returns, creating multiple
-            // ImageReaders whose surfaces are immediately abandoned (the
-            // "BufferQueue has been abandoned" loop in the logs). PlayTranslate
-            // avoids this entirely by checking dimensions fresh on every
-            // captureFrame() call. We follow the same pattern.
+            override fun onCapturedContentResize(width: Int, height: Int) {
+                if (live == null || projection !== nextProjection) return
+                val size = CaptureSize(width, height)
+                if (size == virtualDisplaySize && resizeJob?.isActive != true) return
+                // Coalesce setup callbacks. A single-app capture has no trustworthy display origin.
+                live?.bind(null)
+                resizeJob?.cancel()
+                resizeJob = scope.launch {
+                    delay(180)
+                    if (size != captureSize()) {
+                        stopLive(R.string.live_reading_stopped)
+                    } else if (size != virtualDisplaySize) {
+                        resizeVirtualDisplay(size)
+                    } else {
+                        live?.bind(imageReader)
+                    }
+                }
+            }
+
+            override fun onCapturedContentVisibilityChanged(isVisible: Boolean) {
+                if (live != null && !isVisible) stopLive(R.string.live_reading_stopped)
+            }
         }
         nextProjection.registerCallback(callback, mainHandler)
         projection = nextProjection
@@ -317,7 +366,7 @@ class ScreenLookupService : Service() {
         // Allocate reader before createVirtualDisplay so its surface is ready.
         // Only assign imageReader/virtualDisplay after both succeed — mirrors
         // PlayTranslate's pattern of not storing state until the VD is live.
-        val reader = ImageReader.newInstance(size.width, size.height, PixelFormat.RGBA_8888, 2)
+        val reader = ImageReader.newInstance(size.width, size.height, PixelFormat.RGBA_8888, if (live == null) 2 else 3)
         virtualDisplaySize = size
         val vd = runCatching {
             mediaProjection.createVirtualDisplay(
@@ -342,7 +391,7 @@ class ScreenLookupService : Service() {
     private fun resizeVirtualDisplay(size: CaptureSize) {
         val display = virtualDisplay ?: return
         val oldReader = imageReader
-        val newReader = ImageReader.newInstance(size.width, size.height, PixelFormat.RGBA_8888, 2)
+        val newReader = ImageReader.newInstance(size.width, size.height, PixelFormat.RGBA_8888, if (live == null) 2 else 3)
 
         try {
             display.resize(size.width, size.height, resources.configuration.densityDpi)
@@ -350,18 +399,41 @@ class ScreenLookupService : Service() {
         } catch (e: Exception) {
             newReader.close()
             logcat(LogPriority.ERROR, e) { "VirtualDisplay resize failed" }
+            live?.bind(null)
             releaseProjection()
+            if (live != null) stopLive(R.string.live_reading_stopped)
             return
         }
 
         imageReader = newReader
         virtualDisplaySize = size
-        oldReader?.close()
+        live?.bind(newReader)
+        mainHandler.postDelayed({ oldReader?.close() }, 150)
+    }
+
+    private fun liveButtonBounds(): LiveBox? {
+        val button = floatingButton ?: return null
+        val at = IntArray(2)
+        button.getLocationOnScreen(at)
+        return LiveBox(at[0], at[1], at[0] + button.width, at[1] + button.height)
+    }
+
+    private fun stopLive(reason: Int) {
+        Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
+        stopSelf()
     }
 
     private fun captureFromButton() {
         if (overlayController?.isShowing == true) {
             overlayController?.dismiss()
+            return
+        }
+        live?.let { session ->
+            session.togglePause()
+            val label = if (session.paused) R.string.live_reading_paused else R.string.live_reading_active
+            floatingButton?.alpha = if (session.paused) 0.4f else buttonAlpha()
+            floatingButton?.contentDescription = getString(label)
+            Toast.makeText(this, label, Toast.LENGTH_SHORT).show()
             return
         }
         if (captureJob?.isActive == true) return
@@ -523,6 +595,7 @@ class ScreenLookupService : Service() {
                 historyViewerJob = null
                 historyViewer = null
                 setFloatingButtonVisible(true)
+                live?.popupClosed()
             },
         ).also { overlayController = it }
     }
@@ -617,7 +690,7 @@ class ScreenLookupService : Service() {
             mainSize = buttonSizeDp().dp.coerceAtLeast(1),
             gap = SILENT_BUTTON_GAP_DP.dp,
             shadowInset = SHADOW_INSET_DP.dp,
-            silentVisible = historyEnabled,
+            silentVisible = historyEnabled && live == null,
         )
         val buttonColor = buttonBackgroundColor()
         val mainButton = FrameLayout(this).apply {
@@ -716,7 +789,7 @@ class ScreenLookupService : Service() {
                     downOnMain = buttonLayout?.isMain(event.y.toInt()) == true
                     downOnSilent = buttonLayout?.isSilent(event.y.toInt()) == true
                     removeCallbacks(longPressRunnable)
-                    if (historyEnabled && downOnMain) {
+                    if (live == null && historyEnabled && downOnMain) {
                         postDelayed(longPressRunnable, ViewConfiguration.getLongPressTimeout().toLong())
                     }
                     true
@@ -915,9 +988,10 @@ class ScreenLookupService : Service() {
         private const val HIDE_BUTTON_DELAY_MS = 250L
         private const val MAX_PENDING_SILENT_CAPTURES = 4
 
-        fun start(context: Context, resultCode: Int, resultData: Intent) {
+        fun start(context: Context, resultCode: Int, resultData: Intent, liveReading: Boolean = false) {
             val intent = Intent(context, ScreenLookupService::class.java)
                 .setAction(ACTION_START)
+                .putExtra(EXTRA_LIVE_READING, liveReading)
                 .putExtra(EXTRA_RESULT_CODE, resultCode)
                 .putExtra(EXTRA_RESULT_DATA, resultData)
             ContextCompat.startForegroundService(context, intent)

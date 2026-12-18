@@ -106,6 +106,8 @@ private sealed interface OverlayContent {
         val onOcrCompleted: ((List<OcrTextBlock>) -> Unit)?,
     ) : OverlayContent
 
+    class Live(val lookup: LiveLookup, val image: Bitmap) : OverlayContent
+
     class History(
         val entries: List<ScreenOcrHistoryEntry>,
         val lastOpenedId: Long?,
@@ -146,6 +148,8 @@ internal class ScreenLookupOverlayController(
         nextScreenshot: Bitmap,
         onOcrCompleted: ((List<OcrTextBlock>) -> Unit)? = null,
     ): Boolean = showContent(OverlayContent.Lookup(nextScreenshot, onOcrCompleted))
+
+    fun showLive(lookup: LiveLookup, image: Bitmap) = showContent(OverlayContent.Live(lookup, image))
 
     fun showHistory(
         entries: List<ScreenOcrHistoryEntry>,
@@ -349,6 +353,48 @@ private fun OverlayContentHost(
                 onClose = onClose,
                 onBack = onBack,
                 onOcrCompleted = content.onOcrCompleted,
+            )
+        }
+        is OverlayContent.Live -> {
+            DisposableEffect(content) {
+                onDispose { content.image.recycleIfNeeded() }
+            }
+            val hit = content.lookup
+            val anchor = hit.anchor
+            val image = remember(content) {
+                val crop = chimahon.ocr.CropPresets.aspectByKey(hit.profile.ankiCropPreset)
+                when {
+                    hit.profile.ankiCropMode == "no_screenshot" -> null
+                    crop == null -> content.image
+                    else -> cropAroundAnchor(
+                        bitmap = content.image,
+                        anchorX = anchor.left.toFloat(),
+                        anchorY = anchor.top.toFloat(),
+                        anchorWidth = anchor.width.toFloat(),
+                        anchorHeight = anchor.height.toFloat(),
+                        aspectX = crop.x,
+                        aspectY = crop.y,
+                    )
+                }
+            }
+            OcrLookupPopup(
+                lookupString = extractOcrLookupString(hit.sentence, hit.match.start).take(48),
+                fullText = hit.sentence,
+                charOffset = hit.match.start,
+                onDismiss = onClose,
+                repository = remember { Injekt.get<DictionaryRepository>() },
+                anchorX = anchor.left.toFloat(),
+                anchorY = anchor.top.toFloat(),
+                anchorWidth = anchor.width.toFloat(),
+                anchorHeight = anchor.height.toFloat(),
+                isVertical = hit.vertical,
+                activeProfile = hit.profile,
+                type = "screen",
+                screenshot = image,
+                onRequestScreenshot = image?.let { bitmap -> suspend { bitmap } },
+                usePopup = false,
+                initialLookupDeferred = remember(hit) { kotlinx.coroutines.CompletableDeferred(hit.match.value) },
+                dismissOnOutsideTap = true,
             )
         }
         is OverlayContent.History -> {

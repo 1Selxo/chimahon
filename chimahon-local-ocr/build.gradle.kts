@@ -43,6 +43,9 @@ android {
 
 dependencies {
     implementation(project(":chimahon"))
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.24.3")
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
     implementation(project(":presentation-core"))
     implementation(project(":domain"))
 

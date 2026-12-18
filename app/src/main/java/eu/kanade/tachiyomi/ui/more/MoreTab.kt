@@ -31,6 +31,7 @@ import eu.kanade.tachiyomi.data.connections.discord.DiscordScreen
 import eu.kanade.tachiyomi.data.animedownload.AnimeDownloadManager
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import eu.kanade.tachiyomi.ui.category.CategoryScreen
+import eu.kanade.tachiyomi.ui.dictionary.EXTRA_LIVE_READING
 import eu.kanade.tachiyomi.ui.dictionary.ScreenLookupPermissionActivity
 import eu.kanade.tachiyomi.ui.dictionary.ScreenLookupService
 import eu.kanade.tachiyomi.ui.dictionary.ScreenLookupServiceState
@@ -78,6 +79,7 @@ data object MoreTab : Tab {
         val screenModel = rememberScreenModel { MoreScreenModel() }
         val downloadQueueState by screenModel.downloadQueueState.collectAsState()
         val screenLookupActive by ScreenLookupServiceState.isRunning.collectAsState()
+        val liveReading by ScreenLookupServiceState.liveReading.collectAsState()
         MoreScreen(
             downloadQueueStateProvider = { downloadQueueState },
             downloadedOnly = screenModel.downloadedOnly,
@@ -85,6 +87,21 @@ data object MoreTab : Tab {
             incognitoMode = screenModel.incognitoMode,
             onIncognitoModeChange = { screenModel.incognitoMode = it },
             screenLookupActive = screenLookupActive,
+            liveReading = liveReading,
+            onLiveReadingChange = if (eu.kanade.tachiyomi.BuildConfig.HAS_LOCAL_OCR) {
+                { enabled ->
+                    if (enabled) {
+                        context.startActivity(
+                            Intent(context, ScreenLookupPermissionActivity::class.java)
+                                .putExtra(EXTRA_LIVE_READING, true),
+                        )
+                    } else {
+                        ScreenLookupService.stop(context)
+                    }
+                }
+            } else {
+                null
+            },
             onScreenLookupChange = { enabled ->
                 if (enabled) {
                     context.startActivity(Intent(context, ScreenLookupPermissionActivity::class.java))

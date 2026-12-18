@@ -70,6 +70,8 @@ fun MoreScreen(
     incognitoMode: Boolean,
     onIncognitoModeChange: (Boolean) -> Unit,
     screenLookupActive: Boolean,
+    liveReading: Boolean,
+    onLiveReadingChange: ((Boolean) -> Unit)?,
     onScreenLookupChange: (Boolean) -> Unit,
     // SY -->
     moreTabKeys: List<String>,
@@ -125,14 +127,27 @@ fun MoreScreen(
                     onCheckedChanged = onIncognitoModeChange,
                 )
             }
-            item {
-                SwitchPreferenceWidget(
-                    title = stringResource(MR.strings.screen_lookup_title),
-                    subtitle = stringResource(MR.strings.screen_lookup_more_summary),
-                    icon = Icons.Outlined.Search,
-                    checked = screenLookupActive,
-                    onCheckedChanged = onScreenLookupChange,
-                )
+            if (!liveReading) {
+                item {
+                    SwitchPreferenceWidget(
+                        title = stringResource(MR.strings.screen_lookup_title),
+                        subtitle = stringResource(MR.strings.screen_lookup_more_summary),
+                        icon = Icons.Outlined.Search,
+                        checked = screenLookupActive,
+                        onCheckedChanged = onScreenLookupChange,
+                    )
+                }
+            }
+            if (onLiveReadingChange != null && (!screenLookupActive || liveReading)) {
+                item {
+                    SwitchPreferenceWidget(
+                        title = androidx.compose.ui.res.stringResource(R.string.live_reading_title),
+                        subtitle = androidx.compose.ui.res.stringResource(R.string.live_reading_summary),
+                        icon = Icons.Outlined.Search,
+                        checked = liveReading,
+                        onCheckedChanged = onLiveReadingChange,
+                    )
+                }
             }
 
             item { HorizontalDivider() }

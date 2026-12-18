@@ -38,8 +38,12 @@ import tachiyomi.core.common.i18n.stringResource as contextStringResource
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 
+internal const val EXTRA_LIVE_READING = "live_reading"
+
 class ScreenLookupPermissionActivity : BaseActivity() {
 
+    private val liveReading by lazy { intent.getBooleanExtra(EXTRA_LIVE_READING, false) }
+    private val overlayAllowed = androidx.compose.runtime.mutableStateOf(false)
     private var returnedFromOverlaySettings = false
     private var projectionRequested = false
 
@@ -48,7 +52,7 @@ class ScreenLookupPermissionActivity : BaseActivity() {
     ) { result ->
         val data = result.data
         if (result.resultCode == Activity.RESULT_OK && data != null) {
-            ScreenLookupService.start(this, result.resultCode, data)
+            ScreenLookupService.start(this, result.resultCode, data, liveReading)
             moveTaskToBack(true)
         } else {
             Toast.makeText(this, this.contextStringResource(MR.strings.screen_lookup_capture_denied), Toast.LENGTH_SHORT).show()
@@ -62,21 +66,26 @@ class ScreenLookupPermissionActivity : BaseActivity() {
 
         setComposeContent {
             TachiyomiTheme {
-                ScreenLookupPermissionContent(
-                    onRequestOverlay = ::openOverlaySettings,
-                    onCancel = ::finish,
-                )
+                if (liveReading) {
+                    LiveReadingSetup(overlayAllowed.value, ::openOverlaySettings, ::requestProjection, ::finish)
+                } else {
+                    ScreenLookupPermissionContent(
+                        onRequestOverlay = ::openOverlaySettings,
+                        onCancel = ::finish,
+                    )
+                }
             }
         }
 
-        if (Settings.canDrawOverlays(this)) {
+        if (!liveReading && Settings.canDrawOverlays(this)) {
             requestProjection()
         }
     }
 
     override fun onResume() {
         super.onResume()
-        if (returnedFromOverlaySettings && Settings.canDrawOverlays(this)) {
+        overlayAllowed.value = Settings.canDrawOverlays(this)
+        if (!liveReading && returnedFromOverlaySettings && Settings.canDrawOverlays(this)) {
             returnedFromOverlaySettings = false
             requestProjection()
         }
@@ -117,7 +126,12 @@ class ScreenLookupPermissionActivity : BaseActivity() {
 
     private fun MediaProjectionManager.createScreenLookupCaptureIntent(): Intent {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            createScreenCaptureIntent(MediaProjectionConfig.createConfigForUserChoice())
+            val config = if (liveReading) {
+                MediaProjectionConfig.createConfigForDefaultDisplay()
+            } else {
+                MediaProjectionConfig.createConfigForUserChoice()
+            }
+            createScreenCaptureIntent(config)
         } else {
             createScreenCaptureIntent()
         }

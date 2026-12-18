@@ -1,0 +1,18 @@
+<resources>
+    <string name="live_reading_title">Live reading</string>
+    <string name="live_reading_summary">Tap Japanese or Chinese text in other apps to look it up</string>
+    <string name="live_reading_explanation">Chimahon uses Android screen sharing to find text on your display. Recognition and dictionary lookup happen on this device. Live frames stay in memory and are not added to OCR history. Mining a card can include a screenshot according to your Anki settings.</string>
+    <string name="live_reading_accessibility">Live reading needs an accessibility service to observe scroll and window changes and replay gestures that start on text. It does not request the contents of other apps. Swipes starting on text move after you lift your finger. Taps with no match may be sent to the app underneath. Stop live reading before using sensitive apps.</string>
+    <string name="live_reading_instructions">Choose the entire screen when prompted. Tap the floating button to pause or resume. Use the notification to stop.</string>
+    <string name="live_reading_models">Download Kellen’s PP-OCRv6 manga models from Hugging Face (23 MB)</string>
+    <string name="live_reading_downloading">Checking and downloading models…</string>
+    <string name="live_reading_download_error">Could not verify the models. Check your connection and try again.</string>
+    <string name="live_reading_accessibility_settings">Enable Live reading in Accessibility</string>
+    <string name="live_reading_overlay_settings">Allow display over other apps</string>
+    <string name="live_reading_start">Start live reading</string>
+    <string name="live_reading_stopped">Live reading stopped. Check the accessibility service and share the entire screen.</string>
+    <string name="live_reading_failed">Live reading could not start the local OCR engine.</string>
+    <string name="live_reading_paused">Live reading paused</string>
+    <string name="live_reading_active">Live reading active</string>
+    <string name="live_reading_replay_failed">Android could not replay that gesture.</string>
+</resources>

@@ -350,3 +350,7 @@
 -dontwarn org.ietf.jgss.Oid
 -dontwarn com.google.re2j.Matcher
 -dontwarn com.google.re2j.Pattern
+
+# Loaded reflectively when the optional local OCR module is present.
+-keep class chimahon.local.ocr.MangaLiveOcr { public <init>(java.io.File); }
+-keep class ai.onnxruntime.** { *; }
