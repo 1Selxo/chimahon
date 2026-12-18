@@ -32,10 +32,10 @@ jobs:
       - name: Set up gradle
         uses: gradle/actions/setup-gradle@3f131e8634966bd73d06cc69884922b02e6faf92 # v6
 
-      - name: Build a preview and run module tests
+      - name: Run release app tests separately
         run: |
-          ./gradlew :app:assemblePreview :core:archive:testReleaseUnitTest :chimahon:testReleaseUnitTest :app:testReleaseUnitTest \
-            --continue --no-daemon -Pandroid.injected.build.abi=arm64-v8a
+          ./gradlew :app:testReleaseUnitTest --no-parallel --max-workers=2 \
+            --no-daemon -Pandroid.injected.build.abi=arm64-v8a "-Dorg.gradle.jvmargs=-Xms1g -Xmx7g -XX:MaxMetaspaceSize=1500m -XX:+UseG1GC -Dfile.encoding=UTF-8"
       - name: Report failing tests
         if: failure()
         run: |
