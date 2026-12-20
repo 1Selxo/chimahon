@@ -84,8 +84,18 @@ internal data class Host(
     val honSi: Boolean = false,
     /** A ㅣ-final copula-like stem (이, 아니): 이+에요 → 예요, 아니+야 → 아냐. */
     val copLike: Boolean = false,
+    /** More than one class is possible and there is no lexical fact to choose one. */
+    val inferred: Boolean = false,
 ) {
     val last: Char get() = text.last()
+
+    /** Ambiguity of the stem class matters only at a join that distinguishes the classes. */
+    fun dependsOnClass(piece: Piece): Boolean = when (piece.lead) {
+        Lead.VOWEL -> true
+        Lead.EPEN -> Hangul.hasFinal(last)
+        Lead.PLAIN -> Hangul.final(last) == 'ㅎ' && piece.body.startsWith("네")
+        else -> false
+    }
 }
 
 /**
@@ -102,7 +112,7 @@ internal object Phonology {
             StemClass.NOUN -> joinNoun(host, piece)
             else -> joinStem(host, piece)
         }
-        return raw.distinctBy { it.text }
+        return if (raw.size < 2) raw else raw.distinctBy { it.text }
     }
 
     /**

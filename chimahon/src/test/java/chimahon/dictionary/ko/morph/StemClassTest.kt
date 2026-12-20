@@ -1,6 +1,5 @@
 package chimahon.dictionary.ko.morph
 
-import chimahon.dictionary.morph.Lexicon
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -11,28 +10,27 @@ class StemClassTest {
 
     private val grammar = Grammar.default
     private val classes = grammar.stemClasses
-    private val bare = FixtureLexicon.of()
-
-    private fun classesOf(lemma: String, lexicon: Lexicon = bare) = classes.readings(lemma, lexicon).map { it.cls }
+    private fun classesOf(lemma: String) = classes.readings(lemma).map { it.cls }
 
     @Test
-    fun `every class the shape allows is offered, the usual one first`() {
-        assertEquals(listOf(StemClass.REGULAR, StemClass.D), classesOf("듣다"))
-        assertEquals(listOf(StemClass.B_WU, StemClass.REGULAR), classesOf("덥다"))
-        assertEquals(listOf(StemClass.H, StemClass.REGULAR), classesOf("누렇다"))
+    fun `known classes take precedence over stem shape`() {
+        assertEquals(listOf(StemClass.D), classesOf("듣다"))
+        assertEquals(listOf(StemClass.B_WU), classesOf("덥다"))
+        assertEquals(listOf(StemClass.H), classesOf("누렇다"))
         assertEquals(listOf(StemClass.REGULAR), classesOf("좋다"))
         assertEquals(StemClass.REU, classesOf("모르다").first())
         assertTrue(StemClass.REO in classesOf("이르다"))
-        assertEquals(listOf(0, 1), classes.readings("묻다", bare).map { it.rank })
+        assertEquals(listOf(0, 1), classes.readings("묻다").map { it.rank })
     }
 
     @Test
     fun `homonyms are both read, whatever the dictionary says`() {
         val lexicon = FixtureLexicon.of("물다", "묻다", "밀다", "믿다", "걸다", "걷다")
-        for ((text, lemmas) in listOf("물어" to listOf("물다", "묻다"), "밀어" to listOf("밀다", "믿다"), "걸어" to listOf("걸다", "걷다"))) {
+        for ((text, lemmas) in listOf("물어" to listOf("물다", "묻다"), "걸어" to listOf("걸다", "걷다"))) {
             val found = KoreanAnalyzer.group(Fixtures.analyzer.analyze(text, lexicon)).map { it.lemma }
             assertEquals(lemmas, found.filter { it in lemmas }, "$text: $found")
         }
+        assertFalse(Fixtures.analyzer.analyze("밀어", lexicon).any { it.lemma == "믿다" && it.end == 2 })
         // 묻어 is the regular 묻다 ("bury"), from the same lemma.
         assertTrue(Fixtures.analyzer.analyze("묻어", lexicon).any { it.lemma == "묻다" })
     }
@@ -46,14 +44,14 @@ class StemClassTest {
         assertEquals(listOf(StemClass.B_O, StemClass.REGULAR), classesOf("곱다"))
         // 놓다 and its compounds: 놔, and colloquial forms of a stem 노- (논다, 노니).
         for (lemma in listOf("놓다", "내려놓다")) {
-            val readings = classes.readings(lemma, bare)
+            val readings = classes.readings(lemma)
             assertEquals(listOf(StemClass.NOH, StemClass.NO), readings.map { it.cls })
             assertEquals(Register.COLLOQUIAL, readings[1].register)
             assertEquals(lemma.dropLast(2) + "노", readings[1].host(lemma.dropLast(1)).text)
         }
         // The 이렇다 group, whole words only: 둥그렇다 takes 둥그레, and 그렇으면 is no word.
         assertEquals(listOf(StemClass.H_AE), classesOf("그렇다"))
-        assertEquals(listOf(StemClass.H, StemClass.REGULAR), classesOf("둥그렇다"))
+        assertEquals(listOf(StemClass.H), classesOf("둥그렇다"))
         // ㅓ → ㅐ (이래, 어째) only in the 이러다 group and its compounds: 건너다 is regular (건너, never 건내).
         assertEquals(listOf(StemClass.IREO), classesOf("그러다"))
         assertEquals(listOf(StemClass.IREO), classesOf("어쩌다"))
@@ -61,11 +59,11 @@ class StemClassTest {
     }
 
     @Test
-    fun `a rarer class ranks lower but is not flagged`() {
+    fun `both attested classes are standard`() {
         val georeo = Fixtures.analyzer.analyze("걸어서", FixtureLexicon.of("걷다")).first()
         assertEquals("걷다", georeo.lemma)
         assertTrue(georeo.flags.isEmpty(), georeo.summary)
-        assertEquals(1, georeo.rarer)
+        assertEquals(0, georeo.rarer)
     }
 
     @Test
@@ -81,32 +79,38 @@ class StemClassTest {
     }
 
     @Test
-    fun `a real word ranks before another lemma's other class`() {
+    fun `unattested classes do not produce full readings for known stems`() {
         val lexicon = FixtureLexicon.of("놀라다", "노르다", "나다", "낳다", "푸다")
-        for ((text, lemmas) in listOf("놀라서" to listOf("놀라다", "노르다"), "나네" to listOf("나다", "낳다"))) {
-            val found = KoreanAnalyzer.group(Fixtures.analyzer.analyze(text, lexicon)).map { it.lemma }
-            assertEquals(lemmas, found.filter { it in lemmas }, "$text: $found")
+        for ((text, wrong) in listOf("놀라서" to "노르다", "나네" to "낳다", "푸어서" to "푸다")) {
+            assertFalse(Fixtures.analyzer.analyze(text, lexicon).any { it.lemma == wrong && it.end == text.length }, text)
         }
-        // With no class data, a form of the shape's other class is read too.
-        assertTrue(Fixtures.analyzer.analyze("푸어서", lexicon).any { it.lemma == "푸다" })
     }
 
     @Test
-    fun `a compound takes the harmony of the predicate it ends in`() {
-        // 손쓰다 alone would follow 손 (손싸); 쓰다 takes 어, so 손쓰다 does too (손써).
-        assertEquals(false, classes.readings("손쓰다", FixtureLexicon.of("손쓰다", "쓰다")).first().yang)
-        assertEquals(true, classes.readings("손쓰다", FixtureLexicon.of("손쓰다")).first().yang)
-        assertEquals(classesOf("듣다"), classesOf("알아듣다", FixtureLexicon.of("알아듣다", "듣다")))
+    fun `unlisted lemmas stay searchable and guesses are labelled only at a relevant join`() {
+        val lexicon = FixtureLexicon.of("뫄겯다")
+        for (text in listOf("뫄결어", "뫄겯어")) {
+            val parse = Fixtures.analyzer.analyze(text, lexicon).first { it.lemma == "뫄겯다" && it.end == text.length }
+            assertTrue(Flag.UNCERTAIN in parse.flags, text)
+        }
+        assertTrue(Fixtures.analyzer.analyze("뫄겯고", lexicon).first().flags.isEmpty())
+    }
+
+    @Test
+    fun `compounds have stable classes and harmony`() {
+        assertEquals(false, classes.readings("손쓰다").first().yang)
+        assertEquals(true, classes.readings("아프다").first().yang)
+        assertEquals(classesOf("듣다"), classesOf("알아듣다"))
     }
 
     @Test
     fun `lexical facts override shape`() {
         assertEquals(listOf(StemClass.DEFECTIVE), classesOf("갖다"))
         assertEquals(listOf(StemClass.HA), classesOf("공부하다"))
-        assertTrue(classes.readings("계시다", bare).all { it.honSi })
-        assertTrue(classes.readings("주무시다", bare).all { it.honSi })
-        assertFalse(classes.readings("마시다", bare).any { it.honSi })
-        assertTrue(classes.readings("이다", bare).all { it.copLike })
+        assertTrue(classes.readings("계시다").all { it.honSi })
+        assertTrue(classes.readings("주무시다").all { it.honSi })
+        assertFalse(classes.readings("마시다").any { it.honSi })
+        assertTrue(classes.readings("이다").all { it.copLike })
     }
 
     @Test
@@ -118,7 +122,7 @@ class StemClassTest {
 
     @Test
     fun `non predicates have no readings`() {
-        assertTrue(classes.readings("사과", bare).isEmpty())
-        assertTrue(classes.readings("다", bare).isEmpty())
+        assertTrue(classes.readings("사과").isEmpty())
+        assertTrue(classes.readings("다").isEmpty())
     }
 }

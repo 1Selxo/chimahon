@@ -57,7 +57,9 @@ class MorphotacticsTest {
         assertTrue(has("먹지는 않았다", "먹다 + -지는 않다 + -았/었/였- + -(ㄴ/는)다"), Fixtures.dump(analyze("먹지는 않았다")))
         // After -지 the object particle may stand there too; after other connectives no case particle may.
         assertTrue(has("먹지를 않았다", "먹다 + -지를 않다 + -았/었/였- + -(ㄴ/는)다"), Fixtures.dump(analyze("먹지를 않았다")))
-        assertFalse(analyze("먹지가 않았다").any { it.lemma == "먹다" && it.end == "먹지가 않았다".length })
+        assertTrue(has("먹지가 않았다", "먹다 + -지가 않다 + -았/었/였- + -(ㄴ/는)다"))
+        assertTrue(whole("먹지가 그러다", "먹다").isEmpty())
+        assertTrue(whole("먹고가 싶다", "먹다").isEmpty())
         assertFalse(analyze("잊어를 가다").any { it.lemma == "잊다" && it.end == "잊어를 가다".length })
         // No junction joins a noun to the next word.
         assertTrue(analyze("사과 먹고").none { it.end == "사과 먹고".length }, Fixtures.dump(analyze("사과 먹고")))

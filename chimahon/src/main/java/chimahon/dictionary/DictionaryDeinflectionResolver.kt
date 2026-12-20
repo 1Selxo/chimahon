@@ -190,6 +190,9 @@ internal fun resolveDictionaryDeinflections(
             }
 
             merged[key] = existing.copy(
+                breakdown = existing.breakdown ?: candidate.breakdown?.takeIf {
+                    candidate.matched == existing.matched && candidate.deinflected == existing.deinflected
+                },
                 process = processList.toTypedArray(),
                 term = existing.term.copy(glossaries = glossaryList.toTypedArray()),
             )

@@ -187,6 +187,14 @@ internal fun nativeCardPieces(card: TermCard, presentation: TermCardPresentation
                     element("div", "morpheme-alternative") {
                         element("span", "morpheme-or") { text(options.breakdownAlternativeLabel + " ") }
                         morphemeChain(lemma, lead, alternative.parts, arrow = null)
+                        // Identical forms can have different functions, e.g. connective and final -게.
+                        if (alternative.parts.map { it.form } == breakdown.parts.map { it.form }) {
+                            alternative.parts.zip(breakdown.parts).forEach { (other, best) ->
+                                if (other.kind != best.kind || other.gloss != best.gloss) {
+                                    text(" — ${other.kind} (${other.gloss})")
+                                }
+                            }
+                        }
                         alternative.tags.forEach { morphemeTag(it) }
                     }
                 }

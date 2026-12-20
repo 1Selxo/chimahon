@@ -1,6 +1,5 @@
-# The few lexical facts no sound rule predicts and no dictionary field marks. Every list is closed;
-# each entry has a test. Most irregular-class membership is not here: every class a stem's shape
-# allows is tried, the usual one first. Words in a list are separated by spaces.
+# Korean lexical facts used with every dictionary. Unknown stems keep the possibilities allowed
+# by their shape. A guess that changes the spelling is marked in the breakdown.
 
 [honorific 시]
 # Stems whose final 시 behaves like the honorific -(으)시-: 시 + 어요 may become 세요 (계세요,
@@ -22,16 +21,54 @@
 # No 갖어, 머물어, 서둘어: these are short forms of 가지다, 머무르다, 서두르다, 서투르다.
 갖다 머물다 서둘다 서툴다
 
-# Conjugation classes no shape predicts, each named by an example. `*X` is X and every word that
-# ends in it. A listed word conjugates only in its class (도와, never 돕아; 그러면, never 그렇으면).
+# Conjugation families. *X includes compounds ending in X. A plain lemma names only that word.
+# Record homographs separately below. Regular words also need a fact where the final is ambiguous.
+
+[compound bases taking 어]
+# These keep the base vowel in compounds such as 손써 and 받아써. Elsewhere use the full stem (아파).
+쓰다 끄다 뜨다 크다 트다
+
+[conjugates like 믿다]
+*믿다 *받다 *굳다 *얻다 *쏟다 *돋다 뜯다 뻗다 곧다
+*웃다 *벗다 *씻다 *솟다 *빗다 *뺏다 *빼앗다
+*입다 *잡다 *좁다 *씹다 *뽑다 *접다 *집다 *꼽다 *업다 *넓다 *밟다 *짧다 *얇다 수줍다
+*낳다 *넣다 *쌓다 *닿다 *찧다 *좋다
+*따르다 *치르다 *들르다
+
+[conjugates like 듣다]
+*듣다 긷다 *깨닫다 눋다 걷다 묻다 닫다 붇다 *싣다 *일컫다 되묻다 캐묻다
+
+[conjugates like 낫다]
+*긋다 *낫다 *붓다 *잇다 젓다 *짓다
+
+[conjugates like 춥다]
+*춥다 *덥다 *눕다 *깁다 *섧다 *쉽다 *어렵다 *가볍다 *귀엽다 *무섭다
+*고맙다 *맵다 *차갑다 *반갑다 *럽다 *롭다 *답다 *깝다 *겁다 굽다
+*어둡다 *두렵다 *밉다 *그립다 *두껍다 *매섭다 *놀랍다 *지겹다 *사납다 줍다
+
+[conjugates like 빨갛다]
+*갛다 *랗다 *얗다 누렇다 허옇다 까맣다 둥그렇다 시퍼렇다
+
+[conjugates like 모르다]
+*모르다 *부르다 *다르다 *고르다 *마르다 *오르다 *흐르다 *빠르다 *나르다 *자르다
+*기르다 *찌르다 *지르다 *휘두르다 *구르다 *가르다 *바르다 *서두르다 *머무르다
+
+[conjugates like 푸르다]
+*푸르다 노르다 이르다 누르다
+
+[also like 모르다]
+이르다 누르다
+
+[conjugates like 푸다]
+*푸다
 
 [conjugates like 돕다]
-# ㅂ becomes 오 before 아 only in 돕다 and 곱다 (도와, 고와, 곱디고와); every other ㅂ stem takes 우.
+# ㅂ becomes 오 before 아 only in 돕다 and 곱다 (도와, 고와, 곱디고와); other ㅂ irregulars take 우.
 *돕다 *곱다
 
 [also regular]
-# Listed words with a regular homonym: 곱다 "numb" (곱아). Whole words only: 곱디곱다 is 곱디고와.
-곱다
+# These exact lemmas have regular senses too (곱아, 묻어, 걷어, 닫아, 굽어).
+곱다 묻다 걷다 닫다 굽다
 
 [conjugates like 놓다]
 # 놓아 / 놔, 놓았다 / 놨다 (내놔, 털어놨다). Its stem 노- before ㄴ and (으) endings (논다, 노는,

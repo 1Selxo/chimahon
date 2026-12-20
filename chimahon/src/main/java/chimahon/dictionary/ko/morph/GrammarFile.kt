@@ -124,6 +124,8 @@ internal data class GrammarLine(
     val showContracted: Boolean,
     /** A particle that may also follow a sentence ender (했다만, 합니다만). */
     val ender: Boolean,
+    /** Licensed only at the junction of -지 with a negative auxiliary. */
+    val negativeOnly: Boolean,
     val order: Int,
     val particleCat: ParticleCat?,
     val vowelFirst: Boolean,
@@ -243,6 +245,7 @@ internal object GrammarFile {
         private var shortFor: String? = null
         private var showContracted = false
         private var ender = false
+        private var negativeOnly = false
         private var order: Int? = null
         private var vowelFirst = false
         private var minHost = 0
@@ -259,6 +262,7 @@ internal object GrammarFile {
             c.haContracts = haContracts; c.endsInNoun = endsInNoun; c.shortFor = shortFor
             c.showContracted = showContracted; c.ender = ender; c.order = order; c.vowelFirst = vowelFirst
             c.minHost = minHost; c.derivTo = derivTo; c.prefer = prefer
+            c.negativeOnly = negativeOnly
             c.given.putAll(given)
         }
 
@@ -299,6 +303,7 @@ internal object GrammarFile {
                     slot("consonant / vowel")
                     shape = if (lower.endsWith("consonant")) 'C' else 'V'
                 }
+                lower == "before negative auxiliary" -> { slot(lower, setOf(Kind.PARTICLE)); negativeOnly = true }
                 lower == "after sentence enders" -> { slot(lower, setOf(Kind.PARTICLE)); ender = true }
                 lower == "after anything" -> { slot("after"); afterGiven = true; after = null }
                 lower.startsWith("not after ") -> { slot("not after"); not = values(tag.substring(10)) }
@@ -378,7 +383,7 @@ internal object GrammarFile {
                 level = level, hostCats = hostCats, copulaOnly = copulaOnly, after = after, not = not,
                 shape = shape, register = register, yo = yo, neunAfter = neunAfter, contract = contract,
                 haContracts = haContracts, endsInNoun = endsInNoun, shortFor = shortFor,
-                showContracted = showContracted, ender = ender, order = order ?: 0, particleCat = category,
+                showContracted = showContracted, ender = ender, negativeOnly = negativeOnly, order = order ?: 0, particleCat = category,
                 vowelFirst = vowelFirst, minHostSyllables = minHost, derivTo = derivTo, derivClass = derivClass,
                 prefer = prefer, variants = variants,
             )

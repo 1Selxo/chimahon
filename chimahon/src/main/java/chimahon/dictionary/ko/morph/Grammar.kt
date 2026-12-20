@@ -15,6 +15,13 @@ internal class Grammar(
         it.kind == Kind.PREFINAL || it.kind == Kind.FINAL || it.kind == Kind.CONN ||
             it.kind == Kind.ADN || it.kind == Kind.NOM || it.kind == Kind.CONS
     }
+    /** A stable syllable in an ending lets a search skip all of its variants at once.
+     * Null covers pre-finals, contractions and other pieces whose first syllable may change. */
+    val byAnchor = predLines.flatMap { line -> line.variants.map { line to it } }.groupBy { (line, variant) ->
+        if (line.kind == Kind.PREFINAL || line.contract || line.haContracts) null
+        else variant.head.piece.anchor?.takeUnless { it == '에' || it == '야' }
+    }
+
     val particles: List<GrammarLine> = lines.filter { it.kind == Kind.PARTICLE }
     val quotes: List<GrammarLine> = lines.filter { it.kind == Kind.QUOTE }
     val derivations: List<GrammarLine> = lines.filter { it.kind == Kind.DERIV }
@@ -82,6 +89,8 @@ internal object LexiconFile {
         val contractions = ArrayList<Contraction>()
         val spellings = ArrayList<Respelling>()
         val alsoRegular = HashSet<String>()
+        val alsoReu = HashSet<String>()
+        val euBases = HashSet<String>()
         var section: String? = null
         text.lineSequence().forEachIndexed { index, raw ->
             val line = raw.substringBefore('#').trim()
@@ -99,6 +108,8 @@ internal object LexiconFile {
                 "copula" -> copula += tokens
                 "consonant endings only" -> defective += tokens
                 "also regular" -> alsoRegular += tokens
+                "also like 모르다" -> alsoReu += tokens
+                "compound bases taking 어" -> euBases += tokens
                 "forms" -> {
                     // <surface> = <lemma> <morphemes…>
                     if (tokens.size < 4 || tokens[1] != "=") fail("expected `<surface> = <lemma> <morphemes…>`")
@@ -122,15 +133,39 @@ internal object LexiconFile {
         }
         val listed = classes.values.flatten().map { it.removePrefix("*") }
         for (l in alsoRegular) if (l !in listed) throw GrammarParseException("lexicon.kg: [also regular] `$l` is in no class")
-        for (lemmas in listOf(honSi, exist, copula, defective, listed)) {
+        for (l in alsoReu) if (l !in classes[StemClass.REO].orEmpty()) {
+            throw GrammarParseException("lexicon.kg: `$l` needs a 러 reading before adding 르")
+        }
+        for (lemmas in listOf(honSi, exist, copula, defective, listed, euBases)) {
             for (l in lemmas) if (!l.endsWith("다") || l.length < 2 || !Hangul.allSyllables(l)) {
                 throw GrammarParseException("lexicon.kg: `$l` is not a predicate lemma")
             }
         }
+        for ((cls, patterns) in classes) {
+            for (pattern in patterns) {
+                val last = pattern[pattern.length - 2]
+                val valid = when (cls) {
+                    StemClass.D -> Hangul.final(last) == 'ㄷ'
+                    StemClass.S -> Hangul.final(last) == 'ㅅ'
+                    StemClass.B_WU, StemClass.B_O -> Hangul.final(last) in "ㅂㄼ"
+                    StemClass.H, StemClass.H_AE -> Hangul.final(last) == 'ㅎ'
+                    StemClass.REU, StemClass.REO -> last == '르'
+                    StemClass.PU -> last == '푸'
+                    StemClass.IREO -> last == '러' || last == '쩌'
+                    StemClass.NOH -> last == '놓'
+                    else -> true
+                }
+                if (!valid) throw GrammarParseException("lexicon.kg: `$pattern` is incompatible with $cls")
+            }
+        }
+        for (l in euBases) {
+            val last = l[l.length - 2]
+            if (Hangul.hasFinal(last) || Hangul.vowel(last) != 'ㅡ') throw GrammarParseException("lexicon.kg: `$l` needs a ㅡ stem")
+        }
         listed.groupingBy { it }.eachCount().filterValues { it > 1 }.keys.firstOrNull()?.let {
             throw GrammarParseException("lexicon.kg: `$it` is in two classes")
         }
-        return LexicalFacts(honSi, exist, copula, defective, classes, forms, alsoRegular, contractions, spellings)
+        return LexicalFacts(honSi, exist, copula, defective, classes, forms, alsoRegular, contractions, spellings, alsoReu, euBases)
     }
 
     /** `[conjugates like 돕다]`: the class of the lemma named, from [StemClasses.LISTED]. */

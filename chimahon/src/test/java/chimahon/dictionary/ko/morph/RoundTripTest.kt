@@ -35,7 +35,7 @@ class RoundTripTest {
         val failures = ArrayList<String>()
         var checked = 0
         for (lemma in lemmas) {
-            for (reading in grammar.stemClasses.readings(lemma, lexicon)) {
+            for (reading in grammar.stemClasses.readings(lemma)) {
                 val host = reading.host(lemma.dropLast(1))
                 for ((line, variant) in endings) {
                     if (line.not.isNotEmpty() && lemma in line.not) continue

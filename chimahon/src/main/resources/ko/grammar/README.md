@@ -30,7 +30,7 @@ add readings for words it produces.
 | `quotatives.kg` | indirect quotation (-(ㄴ/는)다고 하다 …) and direct-quote markers |
 | `constructions.kg` | auxiliaries and bound-noun patterns |
 | `derivation.kg` | productive derivational suffixes |
-| `lexicon.kg` | the few lexical facts no rule predicts |
+| `lexicon.kg` | lexical facts including conjugation families and homographs |
 
 ## File format
 
@@ -93,13 +93,15 @@ Every section names one kind.
 
 ### Junctions
 
-A space in a pattern is a junction. The writer may leave the space out (`먹을수있다`), and may put
-particles in it. Which particles depends on what is to the left:
+A space in a pattern is a junction. Writers may leave the space out (`먹을수있다`).
+When a construction crosses a written space, the analysis must reach the next word boundary.
+This check runs after matching endings and particles, so `먹은 후에도` works and `먹는 한약`
+stops at `먹는`. Exact dictionary entries remain available.
 
-- after a connective (`-아/어/여`, `-고`, `-지`, `-게`): 보조사 only — 잊어만 가다, 먹지는 않다 —
-  and after `-지` also 을/를 (먹지를 않다);
-- after a noun or nominalizer (`수`, `적`, `-기`): any particle — 갈 수도 있다, 먹은 적이 없다;
-- after an adnominal (`-(으)ㄴ`, `-(으)ㄹ`): none.
+- Connectives take 보조사 (`잊어만 가다`, `먹지는 않다`). After `-지` the object particle is
+  also possible (`먹지를 않다`). Emphatic 가 appears before a negative auxiliary (`먹지가 않다`).
+- A noun or nominalizer such as `수`, `적` or `-기` admits particles (`갈 수도 있다`).
+- An adnominal such as `-(으)ㄴ` or `-(으)ㄹ` admits none.
 
 Nothing lists the combinations. Write `~` instead of a space where the standard spelling joins the
 words (`-는 척~하다`): the breakdown shows 척하다, and 척 하다 and 척을 하다 are still recognized. A `~`
@@ -109,6 +111,11 @@ A connective tagged `[ends in a noun]` (`-(으)ㄹ 때`, `-(으)ㄴ 후{에|}`) 
 noun: with particles (갈 때도), with the copula (갈 때다, 갈때임), spaced or not (먹은후에).
 
 ### Tags
+
+In conditions, `-었-` includes the double past `-었었-` (`먹었었는데`). They retain distinct
+pre-final keys at the same stacking order. An ending can follow retrospective `-더-` only
+when its `[after …]` explicitly names `-더-`. For example, `먹더라` and `먹던데` are possible.
+Purpose `-(으)러` and propositive `-(으)ㅂ시다` attach only to a stem or honorific `-시-`.
 
 | Tag | Meaning |
 |---|---|
@@ -128,6 +135,7 @@ noun: with particles (갈 때도), with the copula (갈 때다, 갈때임), spac
 | `[show contracted]` | construction: show the contracted form as one part instead of the full construction |
 | `[order N]` | pre-final order |
 | `[case]` `[possessive]` `[adverbial]` `[conjunctive]` `[보조사]` `[요]` `[vocative]` | particle category |
+| `[before negative auxiliary]` | only between `-지` and `않다`, `못하다` or `아니하다` |
 | `[after sentence enders]` | particle: may also follow a sentence ender other than a 해 / 해요 form (했다만, 합니다만) |
 | `[vowel form first]` | particle pair written vowel form first (와/과) |
 | `[nouns of N+ syllables]` | particle: the host noun needs at least N syllables |
@@ -166,8 +174,10 @@ flagged colloquial; after an ending, never where another ending is spelled the s
 
 ## lexicon.kg
 
-Sections of words separated by spaces, or of one fact per line. A listed word conjugates only in
-its listed class (도와, never 돕아; 그러면, never 그렇으면):
+Separate words with spaces or write one fact per line. Conjugation classes follow the
+[National Institute of Korean Language’s spelling rules, §18](https://www.korean.go.kr/kornorms/regltn/regltnView.do?regltn_code=0001&regltn_no=223).
+A lemma inherits only explicitly listed compound patterns. Vowel harmony normally uses the full
+stem, so adding 프다 to a dictionary cannot change 아파 or 고파.
 
 | Section | Contents |
 |---|---|
@@ -175,6 +185,13 @@ its listed class (도와, never 돕아; 그러면, never 그렇으면):
 | `[existential]` | existential predicates (있는, 없는데) |
 | `[copula]` | 이다, 아니다 |
 | `[consonant endings only]` | defective stems (갖다: no 갖어) |
+| `[compound bases taking 어]` | keep 어 in compounds of the listed bases (`손써`, `받아써`) |
+| `[conjugates like 믿다]` | regular stems where shape alone leaves a choice |
+| `[conjugates like 듣다]`, `[conjugates like 낫다]` | ㄷ and ㅅ irregulars (`들어`, `나아`) |
+| `[conjugates like 춥다]`, `[conjugates like 빨갛다]` | ㅂ and ㅎ irregulars (`추워`, `빨개`) |
+| `[conjugates like 모르다]`, `[conjugates like 푸르다]` | 르 and 러 irregulars (`몰라`, `푸르러`) |
+| `[also like 모르다]` | a second 르 reading for a listed 러 lemma (`일러` and `이르러`) |
+| `[conjugates like 푸다]` | ㅜ drops before 어 (`퍼`) |
 | `[conjugates like 돕다]` | ㅂ becomes 오 (도와) |
 | `[also regular]` | listed words that also have a regular homonym (곱다 "numb": 곱아) |
 | `[conjugates like 놓다]` | 놓아 / 놔; colloquially a stem 노- before ㄴ and (으) endings (논다, 노니) |
@@ -184,24 +201,25 @@ its listed class (도와, never 돕아; 그러면, never 그렇으면):
 | `[contractions]` | `<full> → <short>`: spelling contractions across morphemes (지요 → 죠) |
 | `[colloquial spellings]` | `<standard> → <written>`: how an ending may be written in speech-like text (고 → 구; see Registers) |
 
-In the `[conjugates like …]` lists, `*X` is X and every word that ends in it (`*곱다`: 곱디곱다).
+The class lists use `*X` for X and words ending in X. Exact lemmas take precedence over suffixes,
+then the longest matching suffix wins. Use `[also regular]` for an attested regular homograph
+such as 묻다 (`묻어` and `물어`). The inverse index still proposes every possible stem shape.
+Unlisted lemmas keep those readings, with an uncertainty tag when a join depends on the guess.
 
-## Ranking
+## Ranking and dictionary results
 
-Parses are kept only if they reproduce the input. They are then ordered by: longer match; exact
-headword; fewest penalties (cross-category 1; vocative 1; colloquial / North Korean 2; derived 2; a
-derivation whose preferred form is missing 2; archaic 3; nonstandard 4); fewer morphemes, so a
-compound comes before its parts (높아지다 before 높다 + -아/어/여지다); confirmed part of speech;
-more of the lemma written, then less of the stem rewritten by its own sound change (들다 before 듣다
-in 들어); the stem shape's usual class before a rarer one; fewer 하게체 and 하오체 endings (먹게 is
-the connective first); a predicate before a noun with an unwritten copula; then the lemma, the
-breakdown and the kinds of its parts, so the order never depends on the search.
+Only parses that reproduce the input are eligible. The analyzer prefers longer matches, exact
+headwords and fewer penalties. Ties favor shorter chains, confirmed parts of speech, and more
+of the lemma written unchanged. Lexical class rank and speech level help break remaining ties.
+For an untagged lemma ending in 다, a matching quotative can outrank a guessed topic reading
+(`있다는`, `아프다는`). Both readings remain available. `바다는` still favors the noun.
 
-The installed dictionaries are asked only whether a word exists and, through the standard Yomitan
-`rules` field (`v`, `adj`, `n`), what part of speech it is. Nothing else in them is read, so every
-conjugation class a stem's shape allows is tried: 물어 is both 물다 and 묻다. The `[conjugates like …]`
-lists in `lexicon.kg` are the exception: a listed word takes only its listed class (돕다 is 도와,
-never 돕아 or 도워), plus the regular one where `[also regular]` says so.
+The analyzer uses only headword membership and recognized Yomitan rules (`v`, `adj`, `n`).
+A direct lookup stays first. If at least two results fit, a full unflagged predicate reading can
+appear alongside it before other homophones. A lone one-syllable headword inside a longer Hangul
+word allows the repository to try legacy lookup. Different grammatical functions of one form
+remain distinct in the expanded card. Links try the displayed allomorph in hyphenated and bare
+dictionary formats before other spellings.
 
 ## Opt-in tests
 
@@ -210,5 +228,5 @@ Some tests need a file or a quiet machine, so they run only when an environment 
 | Variable | Test | What it does |
 |---|---|---|
 | `KO_PERF=1` | `PerformanceTest` | JVM time budget per case and for a long sentence |
-| `KO_AUDIT=<endings.tsv>` | `CoverageAuditTest` | dictionary ending headwords the grammar cannot produce, minus `coverage_waivers.tsv`; report in `build/reports/ko-audit.txt` |
+| `KO_AUDIT=<endings.tsv>` | `CoverageAuditTest` | checks the ending or particle function with a host and reports gaps in `build/reports/ko-audit.txt` after `coverage_waivers.tsv` |
 | `KO_CORPUS=<book.epub>` and `KO_DICT=<dictionary.zip>` | `CorpusTest` | words of a book the analyzer leaves unparsed, over a real dictionary; report in `build/reports/` |

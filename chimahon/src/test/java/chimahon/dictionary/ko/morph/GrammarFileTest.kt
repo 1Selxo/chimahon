@@ -229,7 +229,10 @@ class GrammarFileTest {
         assertEquals(listOf(Contraction("지요", "죠")), facts.contractions)
         assertEquals(FormFact("마", "말다", listOf("-아/어/여")), facts.forms.single())
         val bad = listOf(
-            "[conjugates like 듣다]\n듣다", // a class the shape already offers
+            "[conjugates like 먹다]\n먹다", // no such class
+            "[compound bases taking 어]\n가다",
+            "[conjugates like 듣다]\n걷다 웃다",
+            "[also like 모르다]\n먹다",
             "[conjugates like 돕다]\n돕기", // not a predicate
             "[conjugates like 돕다]\n돕다\n[conjugates like 놓다]\n돕다", // two classes
             "[existential]\n있", // not a predicate

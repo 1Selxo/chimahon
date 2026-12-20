@@ -8,9 +8,9 @@ import java.io.File
 
 /**
  * Opt-in (`KO_AUDIT=<endings.tsv>`): can the grammar produce every modern 어미 / 조사 headword of a
- * dictionary snapshot after some host? The snapshot (`term <TAB> kind <TAB> headword`, as
- * `tools/ko-morph/audit.py` writes it) is dictionary data, so it stays out of the repository. A headword counts as produced when a word built from a host and it is
- * analyzed, whole, as that host plus at least one morpheme.
+ * dictionary snapshot after some host? The snapshot (`term <TAB> kind <TAB> headword`) stays
+ * outside the repository. Check the function of the tested ending or particle, including
+ * composite readings, separately from simply retrieving the host lemma.
  *
  * Gaps must be listed in `coverage_waivers.tsv` with a reason. The full report, waived gaps
  * included, goes to `build/reports/ko-audit.txt`.
@@ -93,7 +93,10 @@ class CoverageAuditTest {
     private fun covered(row: Row): Example? {
         for ((surface, lemma) in surfaces(row)) {
             val parse = analyzer.analyze(surface, lexicon)
-                .firstOrNull { it.lemma == lemma && it.end == surface.length && it.parts.isNotEmpty() }
+                .firstOrNull {
+                    it.lemma == lemma && it.end == surface.length &&
+                        it.demonstrates(row.term, particle = row.kind == "particle", prefinal = row.headword.endsWith("-"))
+                }
             if (parse != null) return Example(surface, parse)
         }
         return null
@@ -145,5 +148,24 @@ class CoverageAuditTest {
         File("build/reports").mkdirs()
         File("build/reports/ko-audit.txt").writeText(report)
         assertTrue(gaps.isEmpty(), "${gaps.size} unexplained gaps (see build/reports/ko-audit.txt):\n" + gaps.take(60).joinToString("\n") { "${it.term}\t${it.kind}\t${it.headword}" })
+    }
+}
+
+/** The target must occur in the tested suffix. An earlier ending on the host is not evidence
+ * for a later particle, or vice versa. The test still allows a composite such as -는데요. */
+internal fun Parse.demonstrates(term: String, particle: Boolean, prefinal: Boolean): Boolean {
+    if (term.isEmpty()) return false
+    fun Part.matchesForm() = (form ?: label).trim('-') == term
+    if (prefinal) return parts.any { it.kind == Kind.PREFINAL && it.matchesForm() }
+    if (particle) return parts.lastOrNull()?.let {
+        (it.kind == Kind.PARTICLE || it.kind == Kind.QUOTE) && it.matchesForm()
+    } == true
+    val start = end - term.length + if (Hangul.isJamo(term.first())) 1 else 0
+    return parts.any {
+        when (it.kind) {
+            Kind.FINAL, Kind.CONN, Kind.ADN, Kind.NOM, Kind.CONS ->
+                it.matchesForm() || (term.length > 1 && it.end > start)
+            else -> false
+        }
     }
 }

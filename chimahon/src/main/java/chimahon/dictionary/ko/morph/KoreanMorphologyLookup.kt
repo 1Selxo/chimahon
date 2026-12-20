@@ -53,10 +53,18 @@ internal object KoreanMorphologyLookup : MorphologicalAnalyzer {
         val analyzer = loaded.getOrNull() ?: return emptyList()
         val lexicon = lexicons.of(session)
         val groups = LookupProfiler.section(profilingId, "analyzer.parse") { KoreanAnalyzer.group(analyzer.analyze(input.text, lexicon)) }
+        // A one-syllable dictionary prefix alone is weak evidence inside a longer Hangul
+        // word. Let the repository try legacy deinflection, which also checks exact prefixes.
+        if (prefixOnly(input.text, groups)) return emptyList()
         return LookupProfiler.section(profilingId, "analyzer.entries") {
             results(groups, input, query, lexicon, maxResults, lexicon::query)
         }
     }
+
+    internal fun prefixOnly(text: String, groups: List<LemmaGroup>): Boolean =
+        text.length > 1 && Hangul.isSyllable(text[0]) && Hangul.isSyllable(text[1]) &&
+            groups.firstOrNull()?.best?.let { it.exact && it.end == 1 } == true &&
+            groups.none { it.best.parts.isNotEmpty() }
 
     /** The headword a group's card shows: its lemma, or the ending a text starts with. */
     private fun term(group: LemmaGroup, lexicon: Lexicon): String? {
@@ -73,21 +81,37 @@ internal object KoreanMorphologyLookup : MorphologicalAnalyzer {
         maxResults: Int,
         entries: (String) -> Array<TermResult>,
     ): List<LookupResult> {
+        if (maxResults <= 0) return emptyList()
         val out = ArrayList<LookupResult>()
         val seen = HashSet<String>()
-        for (group in groups) {
-            if (out.size >= maxResults) break
+        fun cards(group: LemmaGroup): List<LookupResult> {
             val best = group.best
-            val term = term(group, lexicon) ?: continue
-            if (!seen.add(term)) continue
+            val term = term(group, lexicon) ?: return emptyList()
+            if (!seen.add(term)) return emptyList()
             val terms = senses(best, entries(term))
-            if (terms.isEmpty()) continue
+            if (terms.isEmpty()) return emptyList()
             val breakdown = if (best.exact) null else breakdown(best, group.alternatives, lexicon)
             val matched = original.substring(0, input.originalEnd(best.end))
-            for (t in terms) {
-                if (out.size >= maxResults) break
-                out += LookupResult(matched, term, emptyArray(), t, 0, breakdown)
-            }
+            return terms.take(maxResults).map { LookupResult(matched, term, emptyArray(), it, 0, breakdown) }
+        }
+
+        // Keep the direct lookup first. A word with many homophones should still leave room
+        // for its strongest full-length inflection, even with a small card budget.
+        val direct = groups.firstOrNull()?.takeIf { it.best.exact && maxResults > 1 }
+        val predicate = if (direct == null) null else groups.firstOrNull {
+            it.best.end == direct.best.end && it.best.root == RootType.PREDICATE && it.best.flags.isEmpty()
+        }
+        if (direct != null && predicate != null) {
+            val exact = cards(direct)
+            val analyzed = cards(predicate)
+            exact.firstOrNull()?.let(out::add)
+            analyzed.firstOrNull()?.let(out::add)
+            out += exact.drop(1).take(maxResults - out.size)
+            out += analyzed.drop(1).take(maxResults - out.size)
+        }
+        for (group in groups) {
+            if (out.size >= maxResults) break
+            out += cards(group).take(maxResults - out.size)
         }
         return out
     }
@@ -132,7 +156,7 @@ internal object KoreanMorphologyLookup : MorphologicalAnalyzer {
         form = p.form ?: p.label,
         kind = p.line?.particleCat?.label ?: p.kind?.label ?: COPULA_KIND,
         gloss = p.line?.gloss ?: COPULA_GLOSS,
-        notes = listOfNotNull(p.register?.label, UNWRITTEN_NOTE.takeIf { p.unwritten }),
+        notes = listOfNotNull(p.register?.label, UNWRITTEN_NOTE.takeIf { p.unwritten }, p.note),
         unwritten = p.unwritten,
         lookup = lookupTerm(p, lexicon),
         inner = p.inner.map { part(it, lexicon) },
@@ -149,9 +173,11 @@ internal object KoreanMorphologyLookup : MorphologicalAnalyzer {
             Kind.PARTICLE, Kind.QUOTE -> listOf({ it }, { "-$it" })
             else -> listOf({ "-$it" }, { it })
         }
-        // The allomorph the text used first: 는데 in 했는데, not ㄴ데.
+        // A surface delta may include part of the stem (했) or lose a coda (다 in 간다).
+        // Try every dictionary spelling of the displayed form before other allomorphs.
         val all = spellings(core)
-        val ordered = if (p.realized in all) listOf(p.realized) + (all - p.realized) else all
+        val displayed = p.form?.substringBefore(' ')?.trim('-')
+        val ordered = (listOfNotNull(displayed, p.realized).filter { it in all } + all).distinct()
         for (spelling in ordered) {
             for (form in forms) {
                 val term = form(spelling)
