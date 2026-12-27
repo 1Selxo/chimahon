@@ -11,14 +11,13 @@ internal fun PlayMode.navigation(playing: Boolean, reveal: Boolean): CueNavigati
 
 /** The old reader positioned the first rendered rectangle halfway across or a third down the screen. */
 internal fun listeningScrollOffset(
-    pageOrigin: Int,
-    firstRect: Float,
+    readOffset: Float,
     margin: Int,
     viewport: Int,
     vertical: Boolean,
-): Int {
-    val anchor = if (vertical) viewport / 2 else viewport / 3
-    return (pageOrigin + firstRect.toInt() + margin - anchor).coerceAtLeast(0)
+): Float {
+    val anchor = if (vertical) viewport / 2f else viewport / 3f
+    return (readOffset + margin - anchor).coerceAtLeast(0f)
 }
 
 // Keep the WebView player's short tail in a gap, without playing the next line in single-line modes.

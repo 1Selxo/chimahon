@@ -43,9 +43,9 @@ class ListeningNavigationTest {
 
     @Test
     fun `scrolling uses actual cue position including margins and can reveal across a page seam`() {
-        listeningScrollOffset(900, 40f, 50, 1000, true) shouldBe 490
-        listeningScrollOffset(900, 40f, 50, 1200, false) shouldBe 590
-        listeningScrollOffset(0, 40f, 50, 1200, false) shouldBe 0
+        listeningScrollOffset(940f, 50, 1000, true) shouldBe 490f
+        listeningScrollOffset(940f, 50, 1200, false) shouldBe 590f
+        listeningScrollOffset(40f, 50, 1200, false) shouldBe 0f
     }
 
     @Test
