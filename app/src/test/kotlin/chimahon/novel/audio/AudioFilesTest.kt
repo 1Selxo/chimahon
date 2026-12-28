@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.res.AssetFileDescriptor
 import android.net.Uri
+import chimahon.novel.source.LocalNovelFiles
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
@@ -18,6 +19,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import tachiyomi.domain.library.service.AutomaticListening
 import java.io.File
+import java.io.FileNotFoundException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -159,6 +161,9 @@ class AudioFilesTest {
         val context = mockk<Context>(relaxed = true)
         every { context.applicationContext } returns context
         every { context.filesDir } returns dir
+        val resolver = mockk<ContentResolver>()
+        every { context.contentResolver } returns resolver
+        every { resolver.openInputStream(any()) } throws FileNotFoundException("Unavailable recording")
         val saved = AudioState(audioUri = "content://missing/audio", srtUri = "content://missing/subtitles")
         AudioStore.save(context, AudioStore.open("book"), saved)
 
@@ -176,5 +181,26 @@ class AudioFilesTest {
         } finally {
             controller.release()
         }
+    }
+
+    @Test
+    fun `a legacy recording migrates only to the named volume and cannot return after deletion`(@TempDir dir: File): Unit = runBlocking {
+        val context = mockk<Context>()
+        every { context.applicationContext } returns context
+        every { context.filesDir } returns dir
+        val first = LocalNovelFiles.volumeHash("One.epub")
+        val second = LocalNovelFiles.volumeHash("Two.epub")
+        val original = AudioState("audio", "sub", "One.mp3", "One.srt", lineIndex = 9, positionMs = 12345L)
+        val legacy = AudioStore.open("Series")
+        AudioStore.save(context, legacy, original)
+        AudioStore.load(context, "Series/volumes/$second") shouldBe AudioState()
+        AudioStore.load(context, "Series/volumes/$first") shouldBe original
+        AudioStore.save(context, legacy, original)
+        AudioStore.load(context, "Series") shouldBe AudioState()
+        val other = original.copy(audioName = "Two.mp3", srtName = "Two.srt", lineIndex = 3)
+        AudioStore.save(context, AudioStore.open("Series/volumes/$second"), other)
+        AudioStore.deleteVolume(context, "Series", first)
+        AudioStore.load(context, "Series/volumes/$first") shouldBe AudioState()
+        AudioStore.load(context, "Series/volumes/$second") shouldBe other
     }
 }

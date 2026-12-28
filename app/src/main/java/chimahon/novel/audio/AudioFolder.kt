@@ -5,22 +5,30 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import chimahon.novel.data.BookStorage
 import chimahon.novel.source.LocalNovelFiles
+import chimahon.novel.source.LocalVolumeOrder
+import chimahon.novel.source.NovelFolderLocks
 import chimahon.novel.source.audioExtensions
 import chimahon.novel.source.recoverOverwrites
 import com.hippo.unifile.UniFile
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 
-// Single books keep the original key. Upstream stores each volume under
-// staged_novels/<series>/volumes/<hash>, but its media lives beside the EPUB.
-internal fun listeningKey(root: File, cache: File): String {
+// The extraction path changes when a second EPUB appears. Key playback by the source
+// filename even for a single volume, without treating the cache copy "book.epub" as its name.
+internal fun listeningKey(root: File, cache: File, legacySource: () -> String? = { null }): String {
     val volumes = root.parentFile
     val series = volumes?.parentFile
-    return if (volumes?.name == "volumes" && series?.parentFile == cache) {
-        root.relativeTo(cache).invariantSeparatorsPath
-    } else {
-        root.name
+    if (volumes?.name == "volumes" && series?.parentFile == cache) {
+        return root.relativeTo(cache).invariantSeparatorsPath
     }
+    if (BookStorage.isSourceBook(root.name)) return root.name
+    val hash = if (root.parentFile == cache) {
+        LocalNovelFiles.stagedVolumeHash(root) ?: legacySource()?.let(LocalNovelFiles::volumeHash)
+    } else {
+        root.listFiles()?.singleOrNull { it.isFile && it.extension.equals("epub", true) }
+            ?.let { LocalNovelFiles.volumeHash(it.name) }
+    }
+    return if (hash == null) root.name else "${root.name}/volumes/$hash"
 }
 
 /** Resolve the volume's attachments on the IO dispatcher. Never retain a provider listing. */
@@ -43,22 +51,28 @@ internal class AudioFolder(private val context: Context, bookKey: String) {
         val audio = canRead(state.audioUri)
         val srt = canRead(state.srtUri)
         if (audio && srt) return state
-        return LocalNovelFiles.mutationLock.withLock {
-            runCatching { recovered()?.discover(state, audio, srt, volumeHash = volume) }.getOrNull()
+        return NovelFolderLocks.forBook(key).withLock {
+            runCatching { directory()?.discover(state, audio, srt, volumeHash = volume, context = context) }.getOrNull()
         }
     }
 
     fun recovered() = directory()?.also { it.recoverOverwrites(context) }
 
-    fun find(state: AudioState, rejected: Set<String>, restoreLinks: Boolean): AudioState? {
+    suspend fun find(state: AudioState, rejected: Set<String>, restoreLinks: Boolean): AudioState? {
         fun survives(uri: String?) = restoreLinks && uri !in rejected && canRead(uri)
-        return recovered()?.discover(state, survives(state.audioUri), survives(state.srtUri), rejected, volume)
+        val audio = survives(state.audioUri)
+        val srt = survives(state.srtUri)
+        return NovelFolderLocks.forBook(key).withLock {
+            directory()?.discover(state, audio, srt, rejected, volume, context)
+        }
     }
 
-    fun link(state: AudioState): AudioState {
+    suspend fun link(state: AudioState): AudioState {
         val folder = directory() ?: return state
         val links = listOfNotNull(state.audioUri, state.srtUri)
-        if (links.any { folder.mayContain(context, Uri.parse(it)) }) folder.recoverOverwrites(context)
+        if (links.any { folder.mayContain(context, Uri.parse(it)) }) {
+            NovelFolderLocks.forBook(key).withLock { folder.recoverOverwrites(context) }
+        }
         return state
     }
 }
@@ -105,8 +119,9 @@ internal fun UniFile.discover(
     survivingSrt: Boolean = false,
     rejected: Set<String> = emptySet(),
     volumeHash: String? = null,
+    context: Context? = null,
 ): AudioState? {
-    val files = listFiles().orEmpty().filter { it.isFile && it.uri.toString() !in rejected }
+    val files = recoverOverwrites(context).map { it.second }.filter { it.isFile && it.uri.toString() !in rejected }
     val uris = files.sortedByDescending { it.uri.toString() }.mapNotNull { file -> file.name?.let { it to file.uri.toString() } }.toMap().toMutableMap()
     fun previous(uri: String?, name: String?, survives: Boolean): String? {
         if (uri == null) return null
@@ -119,15 +134,18 @@ internal fun UniFile.discover(
     }
     val lastAudio = previous(state.audioUri, state.audioName, survivingAudio)
     val lastSrt = previous(state.srtUri, state.srtName, survivingSrt)
+    val volumes = LocalNovelFiles.eligibleEpubs(files).mapNotNull { it.name }.toList()
     val epub = if (volumeHash == null) {
-        LocalNovelFiles.sourceEpub(files)?.name
+        volumes.minWithOrNull(LocalVolumeOrder.comparator)
     } else {
-        LocalNovelFiles.eligibleEpubs(files).mapNotNull { it.name }
-            .firstOrNull { LocalNovelFiles.volumeHash(it) == volumeHash } ?: return null
+        volumes.firstOrNull { LocalNovelFiles.volumeHash(it) == volumeHash } ?: return null
     }
     val (audio, srt) = matchAudioFiles(uris.keys, lastAudio, lastSrt, epub, name) ?: return null
-    // Do not automatically link a sibling volume's narration.
-    if (volumeHash != null) {
+    // A named pair left behind by a removed volume must not be claimed by its sibling.
+    // Standalone books still accept a loose pair, including differently named files.
+    val standalone = volumes.size == 1 && (epub?.substringBeforeLast('.').equals(name, true) ||
+        !audio.substringBeforeLast('.').equals(srt.substringBeforeLast('.'), true))
+    if (volumeHash != null && !standalone) {
         val stem = requireNotNull(epub).substringBeforeLast('.')
         if (lastAudio == null && !audio.substringBeforeLast('.').equals(stem, true)) return null
         if (lastSrt == null && !srt.substringBeforeLast('.').equals(stem, true)) return null

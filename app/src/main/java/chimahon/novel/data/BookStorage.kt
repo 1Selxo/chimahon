@@ -5,11 +5,11 @@ import chimahon.novel.data.epub.EpubBook
 import chimahon.novel.data.epub.EpubParseException
 import chimahon.novel.data.epub.EpubParser
 import chimahon.novel.source.LocalNovelFiles
+import chimahon.novel.source.NovelFolderLocks
 import chimahon.novel.source.NovelLocalSource
 import chimahon.novel.ui.detail.SourceChapterBookBuilder
 import eu.kanade.tachiyomi.util.lang.Hash
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import tachiyomi.domain.novel.model.Novel
 import tachiyomi.domain.novel.repository.NovelRepository
@@ -255,7 +255,7 @@ object BookStorage {
     }
 
     suspend fun deleteBook(context: android.content.Context, bookId: String): Boolean = withContext(Dispatchers.IO) {
-        LocalNovelFiles.mutationLock.withLock { deleteBookFiles(context, bookId) }
+        NovelFolderLocks.withAll { deleteBookFiles(context, bookId) }
     }
 
     private suspend fun deleteBookFiles(context: android.content.Context, bookId: String): Boolean {

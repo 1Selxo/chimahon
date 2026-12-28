@@ -25,3 +25,10 @@ internal fun SrtLine.playbackEnd(next: SrtLine?): Long {
     val tail = endMs + 120L
     return next?.startMs?.takeIf { it >= endMs }?.coerceAtMost(tail) ?: tail
 }
+
+// Sample sparsely on long lines and tighten polling as playback approaches the next boundary.
+internal fun positionPollDelay(remainingMs: Long?, speed: Float): Long {
+    if (remainingMs == null) return 250L
+    val untilBoundary = (remainingMs / speed.coerceIn(0.5f, 3f)).toLong()
+    return (untilBoundary - 25L).coerceIn(15L, 250L)
+}

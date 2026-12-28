@@ -5,6 +5,7 @@ import chimahon.novel.data.epub.EpubBook
 import chimahon.novel.data.epub.EpubParser
 import chimahon.novel.data.epub.SpineItemType
 import chimahon.novel.source.LocalNovelFiles
+import chimahon.novel.source.NovelFolderLocks
 import com.hippo.unifile.UniFile
 import kotlinx.coroutines.sync.withLock
 import java.io.File
@@ -72,7 +73,7 @@ suspend fun cleanBrokenBookFiles(
     context: Context,
     bookId: String,
     rootDir: File,
-): BookCleanReport = LocalNovelFiles.mutationLock.withLock {
+): BookCleanReport = NovelFolderLocks.forBook(bookId).withLock {
     var cacheDropped = false
     var treePruned = false
 

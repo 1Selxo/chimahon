@@ -4,11 +4,11 @@ import android.app.Application
 import android.content.Context
 import chimahon.novel.data.BookStorage
 import chimahon.novel.source.LocalNovelFiles
+import chimahon.novel.source.NovelFolderLocks
 import chimahon.novel.source.NovelLocalSource
 import chimahon.novel.source.recoverOverwrites
 import chimahon.novel.source.userAttachments
 import com.hippo.unifile.UniFile
-import kotlinx.coroutines.sync.withLock
 import logcat.LogPriority
 import tachiyomi.core.common.util.system.logcat
 import tachiyomi.domain.library.service.NovelLibraryPreferences
@@ -60,7 +60,7 @@ class ConsolidateNovelHomes(
             novelRepository.getNovelsBySourceId(Novel.LOCAL_SOURCE_ID)
         }.getOrNull().orEmpty()
         for (novel in locals) {
-            runCatching { LocalNovelFiles.mutationLock.withLock { consolidateNovel(novel, publicUni, claimedSlots) } }
+            runCatching { NovelFolderLocks.withAll { consolidateNovel(novel, publicUni, claimedSlots) } }
                 .onFailure {
                     failed = true
                     logcat(LogPriority.WARN, it) { "Novel consolidation failed for novel ${novel.id}" }

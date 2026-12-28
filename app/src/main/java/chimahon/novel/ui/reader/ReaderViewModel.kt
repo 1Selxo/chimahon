@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import chimahon.nativeepub.NativeEpub
+import chimahon.novel.audio.ReaderAudioText
 import chimahon.novel.data.BookMetadata
 import chimahon.novel.data.BookStorage
 import chimahon.novel.data.Bookmark
@@ -501,6 +502,7 @@ class ReaderViewModel(
     private var chapterSessionStartMs: Long = 0L
 
     val bridge = ReaderBridge()
+    internal val audioText by lazy { ReaderAudioText(this) }
     val chapterCount = document.spine().items.size
 
     /** DB identity for this book (null when unregistered); resolved once at open. */

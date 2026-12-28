@@ -55,6 +55,7 @@ internal fun UniFile.recoverOverwrites(context: Context? = null): List<Pair<Stri
     }
     if (context != null && uri.scheme == "content") verifyListing(context, named.map { it.first })
     val markerIds = markers.map { it.first }.toSet()
+    val rolledBack = mutableSetOf<String>()
     for ((match, record) in creations) {
         val id = match.groupValues[1]
         if (id !in markerIds) {
@@ -65,22 +66,29 @@ internal fun UniFile.recoverOverwrites(context: Context? = null): List<Pair<Stri
             val targets = named.filter { it.first == target }
             check(targets.size <= 1) { "Multiple files named $target" }
             targets.singleOrNull()?.second?.takeIf { named.none { (name, _) -> name == staging } }?.let { file ->
-                if (file.openInputStream().use { it.audioDigest() } == digest) {
+                if (file.isFile && file.openInputStream().use { it.audioDigest() } == digest) {
                     check(file.delete()) { "Could not roll back $target" }
+                    rolledBack += target
                 }
             }
         }
         check(record.delete()) { "Could not clean up audio import record" }
     }
+    // Only the journal above can prove a target belongs to the failed import.
+    // Keep later edits (and unverified targets from older app versions) in place.
+    val occupied = if (backups.isEmpty()) emptySet() else named.mapTo(mutableSetOf()) { it.first } - rolledBack
     for ((name, id, file) in backups) {
         check(file.isFile) { "Could not inspect backup for $name" }
         if (id in markerIds) {
             check(file.delete()) { "Could not clean up the backup of $name" }
         } else {
-            val targets = named.filter { it.first == name }
-            check(targets.size <= 1) { "Multiple files named $name" }
-            targets.singleOrNull()?.second?.let { check(it.delete()) { "Could not restore $name" } }
-            check(file.renameTo(name)) { "Could not restore $name" }
+            var destination = name
+            var counter = 0
+            while (destination in occupied || findFile(destination) != null) {
+                counter++
+                destination = "${name.substringBeforeLast('.')} (recovered $counter).${name.substringAfterLast('.')}"
+            }
+            check(file.renameTo(destination)) { "Could not restore $name" }
         }
     }
     markers.forEach { (_, file) -> file.delete() }

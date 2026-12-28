@@ -83,8 +83,7 @@ internal class BookListening private constructor(
         if (!active || !audio.ready) {
             return lookup.copy(audio = audio.linkedSentenceAudio(lookup.sentence, lookup.sentenceOffset))
         }
-        val cue = audio.selectSentence(lookup.sentence, lookup.sentenceOffset) ?: return lookup
-        return lookup.copy(audio = audio.sentenceAudioProvider(cue))
+        return lookup.copy(audio = audio.selectSentence(lookup.sentence, lookup.sentenceOffset))
     }
 
     @Composable
@@ -159,7 +158,8 @@ internal class BookListening private constructor(
                 audio.togglePlay()
             } else {
                 search = scope.launch {
-                    val lines = audio.readingLines
+                    val cues = audio.cues
+                    val lines = cues.lines
                     val source = audio.lines
                     val chapter = reader.index
                     val previous = audio.activeIndex
@@ -170,7 +170,7 @@ internal class BookListening private constructor(
 
                     for (ahead in listOf(false, true)) {
                         val result = CompletableDeferred<Int?>()
-                        reader.bridge.listening.send(ListeningBridge.FindVisibleAudioLine(lines, previous, ahead) { result.complete(it) })
+                        reader.bridge.listening.send(ListeningBridge.FindVisibleAudioLine(cues, previous, ahead) { result.complete(it) })
                         val index = result.await()
                         if (!canStart(chapter)) return@launch
                         if (index != null) {
@@ -180,7 +180,7 @@ internal class BookListening private constructor(
                         }
                     }
 
-                    val next = ReaderAudioText(reader).nextVoicedChapter(chapter, lines)
+                    val next = reader.audioText.nextVoicedChapter(chapter, cues)
                     if (!canStart(chapter)) return@launch
                     if (next == null) {
                         context.toast(MR.strings.listening_no_match)
@@ -221,25 +221,26 @@ internal class BookListening private constructor(
                     updateEntry(Entry.OFF)
                 }
             }
-            val matcher = remember(reader) { ReaderAudioText(reader).apply { lastRevealRequest = audio.revealRequest } }
-            val source = audio.lines
-            LaunchedEffect(matcher, source) {
-                if (source.isNotEmpty() && audio.readingLines === source) {
-                    audio.applyBookText(source, matcher.bookCueText(source))
+            val matcher = reader.audioText
+            var lastRevealRequest by remember(reader) { mutableStateOf(audio.revealRequest) }
+            val cues = audio.cues
+            LaunchedEffect(matcher, cues) {
+                if (cues.lines.isNotEmpty() && cues.lines === audio.lines) {
+                    audio.applyBookText(cues, matcher.bookCueText(cues))
                 }
             }
             if (audio.following && audio.ready) {
-                val lines = audio.readingLines
+                val lines = cues.lines
                 val index = audio.activeIndex
                 DisposableEffect(reader) {
                     onDispose { reader.bridge.listening.send(ListeningBridge.FollowCue(null, -1, "", "")) }
                 }
-                LaunchedEffect(matcher, lines, index, audio.revealRequest, audio.mode) {
+                LaunchedEffect(matcher, cues, index, audio.revealRequest, audio.mode) {
                     val navigation = audio.mode.navigation(
                         playing = audio.isPlaying,
-                        reveal = matcher.lastRevealRequest != audio.revealRequest,
+                        reveal = lastRevealRequest != audio.revealRequest,
                     )
-                    matcher.lastRevealRequest = audio.revealRequest
+                    lastRevealRequest = audio.revealRequest
                     lines.getOrNull(index)?.let {
                         matcher.followAudioCue(it, lines.getOrNull(index - 1)?.text.orEmpty(), lines.getOrNull(index + 1)?.text.orEmpty(), navigation)
                     }
