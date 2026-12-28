@@ -5,7 +5,7 @@ import android.content.Context
 import chimahon.novel.data.BookImporter
 import chimahon.novel.data.BookStorage
 import com.hippo.unifile.UniFile
-import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import tachiyomi.domain.storage.service.StorageManager
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -25,8 +25,6 @@ import java.util.UUID
  * named by stableId, keeping DB/URL identity intact.
  */
 object LocalNovelFiles {
-    internal val mutationLock = Mutex()
-
     fun publicRoot(context: Context): File? = runCatching {
         val manager: StorageManager = Injekt.get()
         val uri = manager.getLocalNovelSourceDirectory()?.uri ?: return null
@@ -136,6 +134,22 @@ object LocalNovelFiles {
 
     internal fun volumeHash(fileName: String) = UUID.nameUUIDFromBytes(fileName.toByteArray()).toString()
 
+    private fun matchesExtraction(directory: File, marker: File, fingerprint: String): Boolean {
+        if (!marker.isFile || !BookStorage.hasImportedBookContent(directory)) return false
+        val saved = runCatching { marker.readText() }.getOrNull() ?: return false
+        if (saved == fingerprint) return true
+        // Upgrade the old length:mtime marker in place on the first successful resolve.
+        if (saved != fingerprint.substringBeforeLast(':')) return false
+        marker.writeText(fingerprint)
+        return true
+    }
+
+    internal fun stagedVolumeHash(directory: File): String? = runCatching {
+        val marker = File(directory, EXTRACT_MARKER)
+        if (!marker.isFile || marker.length() > 128) return null
+        UUID.fromString(marker.readText().substringAfterLast(':')).toString()
+    }.getOrNull()
+
     internal fun importMarker(name: String) = ".chimahon-import-${UUID.nameUUIDFromBytes(name.encodeToByteArray())}.part"
 
     internal fun sourceEpub(files: List<UniFile>): UniFile? = eligibleEpubs(files)
@@ -198,6 +212,10 @@ object LocalNovelFiles {
             return ensureVolumeExtracted(context, stableId, volumes.first().fileName)
         }
         val direct = BookStorage.getBookDirectory(context, stableId)
+        if (direct == extractedCacheDir(context, stableId) && volumes.singleOrNull()?.uniFile != null) {
+            // A sibling may have been removed since this series-level cache was written.
+            return ensureVolumeExtracted(context, stableId, volumes.single().fileName)
+        }
         if (BookStorage.hasImportedBookContent(direct)) return direct
         return ensureExtracted(context, stableId)
     }
@@ -211,19 +229,7 @@ object LocalNovelFiles {
         if (stableId.isBlank() || volumeFileName.isBlank()) return null
         val volumes = listVolumeFiles(context, stableId)
         val volume = volumes.firstOrNull { it.fileName == volumeFileName } ?: return null
-        val fingerprint = "${volume.length}:${volume.lastModified}"
-
-        // Reuse existing legacy cache if this is a single-EPUB folder already staged there.
-        if (volumes.size == 1) {
-            val legacyExtracted = extractedCacheDir(context, stableId)
-            val legacyMarker = File(legacyExtracted, EXTRACT_MARKER)
-            if (legacyMarker.isFile &&
-                runCatching { legacyMarker.readText() }.getOrNull() == fingerprint &&
-                BookStorage.hasImportedBookContent(legacyExtracted)
-            ) {
-                return@runCatching legacyExtracted
-            }
-        }
+        val fingerprint = "${volume.length}:${volume.lastModified}:${volumeHash(volume.fileName)}"
 
         val extracted = if (volumes.size == 1) {
             extractedCacheDir(context, stableId)
@@ -232,10 +238,7 @@ object LocalNovelFiles {
         }
         val epubDest = File(extracted, "book.epub")
         val marker = File(extracted, EXTRACT_MARKER)
-        val extractedOk = marker.isFile &&
-            runCatching { marker.readText() }.getOrNull() == fingerprint &&
-            BookStorage.hasImportedBookContent(extracted)
-        if (!extractedOk) {
+        if (!matchesExtraction(extracted, marker, fingerprint)) {
             extracted.mkdirs()
             when {
                 volume.uniFile != null -> {
@@ -264,7 +267,7 @@ object LocalNovelFiles {
      * Deletes a single volume `.epub` from public/private storage and removes
      * its extracted cache directory.
      */
-    suspend fun deleteVolumeFile(context: Context, stableId: String, volumeFileName: String): Boolean {
+    suspend fun deleteVolumeFile(context: Context, stableId: String, volumeFileName: String): Boolean = NovelFolderLocks.forBook(stableId).withLock {
         if (stableId.isBlank() || volumeFileName.isBlank()) return false
         var deleted = false
         runCatching {
@@ -277,15 +280,15 @@ object LocalNovelFiles {
         val volCache = volumeCacheDir(context, stableId, volumeFileName)
         if (volCache.exists()) volCache.deleteRecursively()
         if (deleted) {
-            chimahon.novel.audio.AudioStore.delete(context, setOf("$stableId/volumes/${volCache.name}"))
+            chimahon.novel.audio.AudioStore.deleteVolume(context, stableId, volCache.name)
         }
-        return deleted
+        deleted
     }
 
     /**
      * Extraction cache for a public book: copy its `.epub` beside the private
-     * files and extract it. Idempotent via [EXTRACT_MARKER] (epub length +
-     * mtime); re-extracts when the source changes. Never throws.
+     * files and extract it. The marker tracks the EPUB filename, length and mtime.
+     * Re-extracts when the source changes. Never throws.
      */
     fun ensureExtracted(context: Context, stableId: String): File? = runCatching {
         if (stableId.isBlank()) return null
@@ -293,11 +296,8 @@ object LocalNovelFiles {
         val source = findSourceEpub(context, stableId) ?: return null
         val epubDest = File(extracted, "book.epub")
         val marker = File(extracted, EXTRACT_MARKER)
-        val fingerprint = "${source.length()}:${source.lastModified()}"
-        val extractedOk = marker.isFile &&
-            runCatching { marker.readText() }.getOrNull() == fingerprint &&
-            BookStorage.hasImportedBookContent(extracted)
-        if (!extractedOk) {
+        val fingerprint = "${source.length()}:${source.lastModified()}:${volumeHash(checkNotNull(source.name))}"
+        if (!matchesExtraction(extracted, marker, fingerprint)) {
             extracted.mkdirs()
             // Copy via stream (uniform for file and tree schemes).
             context.contentResolver.openInputStream(source.uri)?.use { input ->
@@ -306,7 +306,7 @@ object LocalNovelFiles {
             // Fresh extraction: drop the old tree, unzip slip-safe, then
             // downsample oversized images (served images must never OOM).
             extracted.listFiles()
-                ?.filter { it.name != "book.epub" && it.name != EXTRACT_MARKER }
+                ?.filter { it.name != "book.epub" && it.name != EXTRACT_MARKER && it.name != "volumes" }
                 ?.forEach { runCatching { if (it.isDirectory) it.deleteRecursively() else it.delete() } }
             BookImporter.extractZip(epubDest, extracted)
             BookImporter.normaliseTree(extracted)

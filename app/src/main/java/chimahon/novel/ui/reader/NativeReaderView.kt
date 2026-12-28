@@ -184,7 +184,10 @@ internal fun NativeReaderView(
     val audio = bridge.listening
     val find = audio.find
     val cue = audio.cue
-    if (find != null || cue != null || session.hasListeningHighlight) {
+    if (cue != null || audio.awaitingNextCue) {
+        DisposableEffect(session) { onDispose { session.clearAudioLine() } }
+    }
+    if (find != null || cue != null) {
         val layout = session.installedLayout
         val chapter = viewModel.index
         LaunchedEffect(find, layout, chapter) {
@@ -194,8 +197,9 @@ internal fun NativeReaderView(
             }
         }
         LaunchedEffect(cue, layout, chapter) {
+            if (cue == null) return@LaunchedEffect
             val url = viewModel.chapterFileUrl(chapter)
-            if (cue == null || (cue.targetUrl != null && cue.targetUrl != url)) {
+            if (cue.targetUrl != null && cue.targetUrl != url) {
                 session.clearAudioLine()
             } else if (session.hasLayout(chapter)) {
                 val needsChapter = session.followAudioLine(cue)
@@ -2002,10 +2006,10 @@ private class NativeReaderSession(private val appContext: Context, private val s
                 clearSelection()
                 onDismissPopupRequested()
                 val chapter = chapterForListening() ?: return@launch
-                val lines = audio.readingLines
+                val cues = audio.cues
                 val active = audio.activeIndex
                 val match = withContext(Dispatchers.Default) {
-                    chapter.find(lines, active, start..start, ahead = false, tapped = true)
+                    chapter.find(cues, active, start..start, ahead = false, tapped = true)
                 }
                 if (!valid()) return@launch
                 if (match == null) {
@@ -2565,7 +2569,7 @@ private class NativeReaderSession(private val appContext: Context, private val s
         val chapter = chapterForListening() ?: return null
         val visible = visibleAudioBounds()
         if (visible.isEmpty() && !request.ahead) return null
-        val found = withContext(Dispatchers.Default) { chapter.find(request.lines, request.active, visible, request.ahead) }
+        val found = withContext(Dispatchers.Default) { chapter.find(request.cues, request.active, visible, request.ahead) }
         if (found != null) audioCursor = found
         return found?.line
     }
@@ -2576,11 +2580,12 @@ private class NativeReaderSession(private val appContext: Context, private val s
         fun isVisible(range: IntRange) = !visible.isEmpty() && range.first <= visible.last && range.last >= visible.first
         val previous = audioCursor
         val advancing = request.navigation == ListeningBridge.CueNavigation.ADVANCE && previous != null &&
-            previous.line == request.index - 1 && isVisible(previous.source)
+            previous.canAdvanceTo(request.index, visible)
         val match = withContext(Dispatchers.Default) {
             chapter.locate(request.index, request.text.orEmpty(), request.before, request.after, previous, advancing)
         }
-        audioCursor = match
+        // An omitted or unvoiced line clears the paint but leaves a visible forward anchor.
+        audioCursor = match ?: previous.takeIf { advancing }
         hasListeningHighlight = match != null
         refreshHighlightVisuals()
         val reveal = request.navigation == ListeningBridge.CueNavigation.REVEAL
@@ -2609,7 +2614,7 @@ private class NativeReaderSession(private val appContext: Context, private val s
         val layout = installedLayout
         pendingJump = null
         container?.post {
-            if (token != jumpToken || layout != installedLayout || !continuous || audioCursor?.source != source) return@post
+            if (token != jumpToken || layout != installedLayout || !continuous || !hasListeningHighlight || audioCursor?.source != source) return@post
             val margin = if (vertical) marginX else marginY
             val viewport = if (vertical) viewportWidth else viewportHeight
             scrollToReadOffset(listeningScrollOffset(readOffset, margin, viewport, vertical))

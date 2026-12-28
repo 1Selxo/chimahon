@@ -17,34 +17,6 @@ internal val cueSeparators = Regex("""[\s\p{Z}\p{P}]+""")
 
 internal fun String.audioMatchText(): String = replace(cueSeparators, "")
 
-internal fun List<SrtLine>.cueAt(sentence: String, offset: Int, activeIndex: Int? = null): SrtLine? {
-    if (isEmpty() || offset !in sentence.indices) return null
-    val text = sentence.audioMatchText()
-    val position = sentence.substring(0, offset).audioMatchText().length
-    if (position >= text.length) return null
-
-    fun matches(cue: SrtLine): Boolean {
-        val fragment = cue.matchText
-        if (fragment.isEmpty()) return false
-        if (text in fragment) return true
-        val start = text.indexOf(fragment)
-        // A repeated fragment within this sentence cannot identify a unique recording.
-        return start >= 0 && position in start until start + fragment.length &&
-            text.indexOf(fragment, start + 1) < 0
-    }
-
-    // Without a playback position, repeated dialogue cannot identify a unique recording.
-    if (activeIndex == null) return singleOrNull(::matches)
-
-    // Repeated dialogue elsewhere in the book is most likely to be the nearby cue.
-    val active = activeIndex.coerceIn(indices)
-    for (distance in 0..maxOf(active, lastIndex - active)) {
-        getOrNull(active - distance)?.let { if (matches(it)) return it }
-        if (distance > 0) getOrNull(active + distance)?.let { if (matches(it)) return it }
-    }
-    return null
-}
-
 object SrtParser {
     internal const val MAX_BYTES = 4 * 1024 * 1024
 

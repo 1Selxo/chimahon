@@ -1,35 +1,62 @@
 package chimahon.novel.audio
 
-import android.util.LruCache
+import androidx.collection.LruCache
 import chimahon.novel.ui.reader.ReaderViewModel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import kotlin.math.abs
+import java.util.concurrent.ConcurrentHashMap
 
 internal class ReaderAudioText(private val reader: ReaderViewModel) {
-    private val audioChapters = object : LruCache<Int, String>(2 * 1024 * 1024) {
-        override fun sizeOf(key: Int, value: String) = value.length.coerceAtLeast(1)
+    private data class Chapter(val overrideHtml: String?, val text: AudioText)
+    private val audioChapters = object : LruCache<Int, Chapter>(2 * 1024 * 1024) {
+        override fun sizeOf(key: Int, value: Chapter) = value.text.text.length.coerceAtLeast(1)
     }
-    var lastRevealRequest = 0
 
-    suspend fun bookCueText(lines: List<SrtLine>): Map<Int, String> = withContext(Dispatchers.IO) {
-        val text = BookCueText(lines)
+    private data class Start(val overrideHtml: String?, val cue: Int?)
+    private class Starts(val cues: CueIndex, val chapters: ConcurrentHashMap<Int, Start> = ConcurrentHashMap())
+
+    @Volatile
+    private var starts: Starts? = null
+
+    private fun scan(chapter: Int, matcher: BookCueText): Start? {
+        val override = reader.document.contentOverride[chapter]
+        val html = override ?: reader.cachedChapterHtml(chapter) ?: return null
+        val cue = matcher.addChapter(html) { text ->
+            audioChapters.put(chapter, Chapter(override, AudioText(text)))
+        }
+        return Start(override, cue)
+    }
+
+    suspend fun bookCueText(cues: CueIndex): CueIndex = withContext(Dispatchers.IO) {
+        val text = BookCueText(cues)
+        val scanned = Starts(cues)
+        starts = scanned
         for (i in reader.document.linearSpineItems.indices) {
             currentCoroutineContext().ensureActive()
-            reader.cachedChapterHtml(i)?.let(text::addChapter)
+            scan(i, text)?.let { scanned.chapters[i] = it }
         }
-        text.result()
+        val passages = text.result()
+        if (passages.isEmpty()) return@withContext cues
+        val updated = CueIndex(cues.lines.map { line ->
+            passages[line.index]?.takeIf { it != line.text }?.let { line.copy(text = it) } ?: line
+        })
+        // Book spellings change the displayed text, but cue positions and timings are stable.
+        starts = Starts(updated, scanned.chapters)
+        updated
     }
 
-    suspend fun nextVoicedChapter(after: Int, lines: List<SrtLine>): Pair<Int, Int>? = withContext(Dispatchers.IO) {
-        val matcher = BookCueText(lines)
+    suspend fun nextVoicedChapter(after: Int, cues: CueIndex): Pair<Int, Int>? = withContext(Dispatchers.IO) {
+        val cache = starts?.takeIf { it.cues === cues } ?: Starts(cues).also { starts = it }
+        val matcher by lazy { BookCueText(cues) }
         for (chapter in after + 1 until reader.document.linearSpineItems.size) {
             currentCoroutineContext().ensureActive()
-            val html = reader.cachedChapterHtml(chapter) ?: continue
-            val cue = matcher.addChapter(html) ?: continue
+            // Cache silent chapters too. Missing downloads and changed source chapters must be retried.
+            val saved = cache.chapters[chapter]?.takeIf { it.overrideHtml === reader.document.contentOverride[chapter] }
+            val start = saved ?: scan(chapter, matcher)?.also { cache.chapters[chapter] = it }
+            val cue = start?.cue ?: continue
             return@withContext chapter to cue
         }
         null
@@ -54,14 +81,12 @@ internal class ReaderAudioText(private val reader: ReaderViewModel) {
             }
             candidates.firstOrNull { i ->
                 currentCoroutineContext().ensureActive()
-                val text = audioChapters[i] ?: run {
-                    val html = reader.cachedChapterHtml(i) ?: return@firstOrNull false
-                    val body = audioBody(html)
-                    body.wholeText().audioMatchText().also {
-                        if (abs(i - current) <= 1 || needle in it) audioChapters.put(i, it)
-                    }
+                val override = reader.document.contentOverride[i]
+                val text = audioChapters[i]?.takeIf { it.overrideHtml === override }?.text ?: run {
+                    val html = override ?: reader.cachedChapterHtml(i) ?: return@firstOrNull false
+                    AudioText(audioBody(html).text()).also { audioChapters.put(i, Chapter(override, it)) }
                 }
-                needle in text
+                text.find(needle) >= 0
             }
         }
         if (target != null && target != current && reader.index == current) {

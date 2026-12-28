@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test
 class ListeningChapterTest {
     private fun cues(vararg text: String) = text.mapIndexed { index, value ->
         SrtLine(index, index * 100L, (index + 1) * 100L, value)
-    }
+    }.let(::CueIndex)
 
     private fun chapter(vararg blocks: String): ListeningChapter {
         val chars = mutableListOf<Int>()

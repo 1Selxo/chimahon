@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -19,16 +20,17 @@ import androidx.core.graphics.ColorUtils
 import androidx.core.view.WindowCompat
 import chimahon.novel.audio.BookListening
 import chimahon.novel.audio.listeningKey
-import chimahon.novel.source.LocalNovelFiles
 import chimahon.novel.data.BookMetadata
 import chimahon.novel.data.BookStorage
 import chimahon.novel.data.NovelReaderSettings
+import chimahon.novel.source.LocalNovelFiles
 import chimahon.novel.sync.ttu.ReaderLifecycleAutoSyncEvent
 import chimahon.novel.sync.ttu.readerLifecycleAutoSyncPlan
 import chimahon.ocr.OcrLanguage
 import chimahon.ocr.OcrResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import tachiyomi.domain.novel.repository.NovelRepository
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
@@ -226,6 +228,16 @@ open class NovelReaderActivity : ComponentActivity() {
 
         setContent {
             eu.kanade.presentation.theme.TachiyomiTheme {
+                val audioKey by produceState<String?>(null, root) {
+                    value = withContext(Dispatchers.IO) {
+                        val activity = this@NovelReaderActivity
+                        listeningKey(root, LocalNovelFiles.extractedCacheRoot(activity)) {
+                            // An existing back stack can bypass extraction and still have a legacy marker.
+                            LocalNovelFiles.listVolumeFiles(activity, root.name)
+                                .singleOrNull()?.takeIf { it.uniFile != null }?.fileName
+                        }
+                    }
+                }
                 Box(Modifier.fillMaxSize()) {
                     ReaderScreen(
                         book = metadata,
@@ -250,11 +262,11 @@ open class NovelReaderActivity : ComponentActivity() {
                         },
                         additionalSettings = { AdditionalAppearanceSettings() },
                         settingsNamespace = getSettingsNamespace(),
-                        listening = remember(readerViewModel) {
-                            readerViewModel?.let {
-                                val key = listeningKey(root, LocalNovelFiles.extractedCacheRoot(this@NovelReaderActivity))
-                                BookListening.forBook(this@NovelReaderActivity, key, it.isLocalBook, metadata)
-                            }
+                        listening = remember(readerViewModel, audioKey) {
+                            val key = audioKey
+                            val reader = readerViewModel
+                            if (reader == null || key == null) null
+                            else BookListening.forBook(this@NovelReaderActivity, key, reader.isLocalBook, metadata)
                         },
                         scanWholeWord = shouldSnapLookupToWordStart(),
                         recognizeImage = { bitmap, language -> recognizeImage(bitmap, language) },

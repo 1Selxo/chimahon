@@ -2,6 +2,7 @@ package chimahon.novel.audio
 
 import android.content.Context
 import androidx.core.util.AtomicFile
+import chimahon.novel.source.LocalNovelFiles
 import dev.icerock.moko.resources.StringResource
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -84,11 +85,29 @@ object AudioStore {
     internal fun open(bookKey: String): Session =
         pending.keys.firstOrNull { it.bookKey == bookKey } ?: Session(bookKey).also { pending[it] = null }
 
+    private fun read(context: Context, key: String): AudioState? = runCatching {
+        json.decodeFromString<AudioState>(AtomicFile(fileFor(context, key)).readFully().decodeToString())
+    }.getOrNull()
+
+    // Old single-book saves have no EPUB identity. Only migrate when both attachment
+    // names identify this particular volume, leaving ambiguous links untouched.
+    private fun legacyVolume(context: Context, series: String, hash: String): AudioState? {
+        val legacy = read(context, series) ?: return null
+        val stem = legacy.audioName?.substringBeforeLast('.') ?: return null
+        if (!stem.equals(legacy.srtName?.substringBeforeLast('.'), true)) return null
+        return legacy.takeIf { LocalNovelFiles.volumeHash("$stem.epub") == hash }
+    }
+
     suspend fun load(context: Context, bookKey: String, default: () -> AudioState = { AudioState() }): AudioState = withContext(writer) {
-        val file = fileFor(context, bookKey)
-        runCatching { json.decodeFromString<AudioState>(AtomicFile(file).readFully().decodeToString()) }
-            .getOrElse { default() }
-            .let { if (it.mode == "QUOTES") it.copy(mode = PlayMode.MANUAL.name) else it }
+        val state = read(context, bookKey) ?: run {
+            val series = bookKey.substringBefore("/volumes/")
+            val hash = bookKey.substringAfter("/volumes/", "")
+            if (hash.isEmpty()) return@run default()
+            val legacy = legacyVolume(context, series, hash) ?: return@run default()
+            if (write(context, bookKey, legacy)) deleteKeys(context, setOf(series))
+            legacy
+        }
+        if (state.mode == "QUOTES") state.copy(mode = PlayMode.MANUAL.name) else state
     }
 
     @Synchronized
@@ -106,14 +125,24 @@ object AudioStore {
 
     suspend fun delete(context: Context, bookKeys: Set<String>) {
         if (bookKeys.isEmpty()) return
+        withContext(writer + NonCancellable) { deleteKeys(context, bookKeys) }
+    }
+
+    internal suspend fun deleteVolume(context: Context, series: String, hash: String) {
         withContext(writer + NonCancellable) {
-            synchronized(this@AudioStore) { pending.keys.removeAll { it.bookKey in bookKeys } }
-            for (key in bookKeys) AtomicFile(fileFor(context, key)).delete()
+            val keys = mutableSetOf("$series/volumes/$hash")
+            if (legacyVolume(context, series, hash) != null) keys += series
+            deleteKeys(context, keys)
         }
     }
 
-    private fun write(context: Context, bookKey: String, state: AudioState) {
-        runCatching {
+    private fun deleteKeys(context: Context, bookKeys: Set<String>) {
+        synchronized(this) { pending.keys.removeAll { it.bookKey in bookKeys } }
+        for (key in bookKeys) AtomicFile(fileFor(context, key)).delete()
+    }
+
+    private fun write(context: Context, bookKey: String, state: AudioState): Boolean {
+        return runCatching {
             val bytes = json.encodeToString(state).encodeToByteArray()
             val file = AtomicFile(fileFor(context, bookKey))
             val stream = file.startWrite()
@@ -124,6 +153,6 @@ object AudioStore {
                 file.failWrite(stream)
                 throw error
             }
-        }
+        }.isSuccess
     }
 }

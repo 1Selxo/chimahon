@@ -7,6 +7,7 @@ import android.net.Uri
 import android.util.Log
 import chimahon.novel.data.epub.EpubParser
 import chimahon.novel.source.LocalNovelFiles
+import chimahon.novel.source.NovelFolderLocks
 import chimahon.novel.source.recoverOverwrites
 import chimahon.novel.source.userAttachments
 import com.hippo.unifile.UniFile
@@ -84,7 +85,7 @@ object BookImporter {
 
             if (stableFolderId != null) {
                 require(stableFolderId.matches(Regex("opds_[0-9a-f]{32}"))) { "Invalid book folder identity" }
-                return@withContext LocalNovelFiles.mutationLock.withLock {
+                return@withContext NovelFolderLocks.forBook(stableFolderId).withLock {
                     importStableBook(
                         context, stableFolderId, workFile, workDir, title, author,
                         extractedBook.language, categoryIds.orEmpty(), targetRoot, targetRootUni,
@@ -101,7 +102,7 @@ object BookImporter {
                     targetRootUni, title,
                 ) ?: return@withContext ImportResult(error = "Could not create book folder")
                 val dirName = uniDir.name ?: title
-                LocalNovelFiles.mutationLock.withLock {
+                NovelFolderLocks.forBook(dirName).withLock {
                     if (!importPublicEpub(uniDir, "$dirName.epub", workFile, context)) {
                         return@withContext ImportResult(error = "Could not write EPUB file")
                     }
@@ -133,7 +134,7 @@ object BookImporter {
 
             Log.d(TAG, "Import folder: ${bookDir.absolutePath} ($title | $author)")
 
-            LocalNovelFiles.mutationLock.withLock { replaceLocalBook(bookDir, workDir, workFile) }
+            NovelFolderLocks.forBook(bookDir.name).withLock { replaceLocalBook(bookDir, workDir, workFile) }
 
             Log.d(TAG, "Extracted to: ${bookDir.absolutePath}")
             val extractedFiles = bookDir.walkTopDown().take(20).map { it.relativeTo(bookDir).path }.toList()

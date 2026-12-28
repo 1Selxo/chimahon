@@ -7,19 +7,18 @@ internal fun audioBody(html: String) = Jsoup.parse(html).body().apply {
 }
 
 /** Matches locally available book text to cue indices. Audio and timing stay attached to the original cue. */
-internal class BookCueText(lines: List<SrtLine>) {
-    private val keys = lines.map { it.matchText }
-    private val indices = keys.indices.filter { keys[it].isNotEmpty() }.groupBy { keys[it] }
-    private val byPrefix = indices.keys.groupBy { it.take(4) }
-    private val prefixLengths = byPrefix.keys.map { it.length }.distinct()
+internal class BookCueText(private val cues: CueIndex) {
+    private val keys = cues.keys
+    private val indices = cues.indices
     private val matches = mutableMapOf<String, String?>()
     private val between = mutableMapOf<Int, String?>()
 
     private var firstCue: Int? = null
 
-    fun addChapter(html: String): Int? {
+    fun addChapter(html: String, cacheText: ((String) -> Unit)? = null): Int? {
         firstCue = null
         val body = audioBody(html)
+        cacheText?.invoke(body.text())
         for (node in body.getAllElements().flatMap { it.textNodes() }) {
             if ('\n' in node.wholeText) node.text(node.wholeText.replace('\n', ' '))
         }
@@ -58,37 +57,25 @@ internal class BookCueText(lines: List<SrtLine>) {
             }
         }
         for (i in key.indices) {
-            for (size in prefixLengths) {
-                if (i + size > key.length) continue
-                val candidates = byPrefix[key.substring(i, i + size)] ?: continue
-                for (cue in candidates) {
-                    if (!key.startsWith(cue, i)) continue
-                    val end = i + cue.length
-                    var startOffset = offsets[i]
-                    var endOffset = offsets[end - 1] + 1
-                    if (insideWord(line, startOffset) || insideWord(line, endOffset)) continue
-                    if (firstCue == null) firstCue = indices[cue]?.singleOrNull()
-                    if (i == 0) {
-                        startOffset = 0
-                    } else {
-                        while (startOffset > offsets[i - 1] + 1 && line[startOffset - 1] in openingMarks) startOffset--
-                    }
-                    val limit = if (end == key.length) line.length else offsets[end]
-                    while (endOffset < limit && line[endOffset] !in openingMarks) endOffset++
-                    matches.record(cue, line.substring(startOffset, endOffset).trim())
+            cues.forEachMatch(key, i) { cue ->
+                val end = i + cue.length
+                var startOffset = offsets[i]
+                var endOffset = offsets[end - 1] + 1
+                if (line.insideAudioWord(startOffset) || line.insideAudioWord(endOffset)) return@forEachMatch
+                if (firstCue == null) firstCue = indices[cue]?.singleOrNull()
+                if (i == 0) {
+                    startOffset = 0
+                } else {
+                    while (startOffset > offsets[i - 1] + 1 && line[startOffset - 1] in openingMarks) startOffset--
                 }
+                val limit = if (end == key.length) line.length else offsets[end]
+                while (endOffset < limit && line[endOffset] !in openingMarks) endOffset++
+                matches.record(cue, line.substring(startOffset, endOffset).trim())
             }
         }
         return key
     }
 
-    private fun insideWord(line: String, offset: Int): Boolean {
-        if (offset !in 1 until line.length) return false
-        fun Char.isWordLetter() = isDigit() || Character.UnicodeScript.of(code) in wordScripts
-        return line[offset - 1].isWordLetter() && line[offset].isWordLetter()
-    }
-
-    private val wordScripts = setOf(Character.UnicodeScript.LATIN, Character.UnicodeScript.GREEK, Character.UnicodeScript.CYRILLIC)
     private val openingMarks = "「『（〈《【“‘(["
 
     // Different renderings of repeated words are ambiguous without more context.

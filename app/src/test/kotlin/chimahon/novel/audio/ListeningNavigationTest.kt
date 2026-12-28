@@ -58,6 +58,19 @@ class ListeningNavigationTest {
             bridge.followed(cue, "one", needsChapter, matched = false)
             reply shouldBe needsChapter
             bridge.cue shouldBe null
+            bridge.awaitingNextCue shouldBe true
+            bridge.send(ListeningBridge.FollowCue(null, -1, "", ""))
+            bridge.awaitingNextCue shouldBe false
         }
+    }
+
+    @Test
+    fun `polling relaxes between cues and tightens before the end at any playback speed`() {
+        positionPollDelay(null, 1f) shouldBe 250L
+        positionPollDelay(9000L, 3f) shouldBe 250L
+        positionPollDelay(120L, 0.5f) shouldBe 215L
+        positionPollDelay(120L, 1f) shouldBe 95L
+        positionPollDelay(120L, 3f) shouldBe 15L
+        positionPollDelay(0L, 1f) shouldBe 15L
     }
 }

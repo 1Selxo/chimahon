@@ -6,8 +6,9 @@ import android.provider.DocumentsContract
 import chimahon.novel.data.BookStorage
 import chimahon.novel.data.audioDigest
 import chimahon.novel.data.sameContent
-import chimahon.novel.source.LocalNovelFiles
+import chimahon.novel.source.NovelFolderLocks
 import chimahon.novel.source.audioExtensions
+import chimahon.novel.source.recoverOverwrites
 import com.hippo.unifile.UniFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -44,21 +45,21 @@ private data class CopyTarget(
     }
 }
 
-/** Hold the folder lock through validation and rollback, including on cancellation. */
-internal suspend fun withAudioCopy(block: suspend (AudioCopy) -> Unit) {
-    LocalNovelFiles.mutationLock.withLock {
+/** Keep uncommitted replacements isolated from recovery in this folder until validation completes. */
+internal suspend fun withAudioCopy(context: Context, bookKey: String, block: suspend (AudioCopy) -> Unit) {
+    NovelFolderLocks.forBook(bookKey).withLock {
         val copy = AudioCopy()
         try {
             block(copy)
         } finally {
-            if (copy.created.isNotEmpty()) withContext(NonCancellable + Dispatchers.IO) { copy.finish() }
+            withContext(NonCancellable + Dispatchers.IO) { copy.finish(context) }
         }
     }
 }
 
 internal class AudioCopy {
-    val created = mutableListOf<UniFile>()
-    private val backups = mutableListOf<Pair<UniFile, String>>()
+    val staged = mutableListOf<UniFile>()
+    private val backups = mutableListOf<UniFile>()
     private val creations = mutableListOf<UniFile>()
     private val id = UUID.randomUUID()
     private var folder: UniFile? = null
@@ -94,15 +95,21 @@ internal class AudioCopy {
     fun backUp(directory: UniFile, file: UniFile, name: String) {
         folder = directory
         check(file.renameTo(".chimahon-audio-$id.$name.backup")) { "Could not preserve $name" }
-        backups += file to name
+        backups += file
     }
 
-    fun finish() {
-        val removed = committed || created.map { runCatching { it.delete() }.getOrDefault(false) }.all { it }
-        val cleaned = backups.map { (file, name) ->
-            runCatching { if (committed) file.delete() else file.renameTo(name) }.getOrDefault(false)
+    fun finish(context: Context? = null) {
+        try {
+            if (committed) {
+                val cleaned = (backups + creations).map { runCatching { it.delete() }.getOrDefault(false) }
+                if (cleaned.all { it }) marker?.delete()
+            } else {
+                // Use the same digest and staging checks for cancellation and crash recovery.
+                folder?.recoverOverwrites(context)
+            }
+        } finally {
+            staged.forEach { runCatching { it.delete() } }
         }
-        if (removed && cleaned.all { it } && creations.map { it.delete() }.all { it }) marker?.delete()
     }
 }
 
@@ -150,7 +157,7 @@ internal suspend fun UniFile.copySelection(
             if (same == true) return { existing }
         }
         val output = createFile(".chimahon-audio-${UUID.randomUUID()}.part") ?: error("Could not stage $base.$extension")
-        transaction.created += output
+        transaction.staged += output
         val limit = if (subtitle) SrtParser.MAX_BYTES.toLong() else Long.MAX_VALUE
         val digest = context.contentResolver.openInputStream(uri)?.use { input ->
             output.openOutputStream().use { stream ->
@@ -158,32 +165,35 @@ internal suspend fun UniFile.copySelection(
             }
         } ?: error("Could not read $base.$extension")
         // Both streams must finish before either new file becomes visible to discovery.
-        return publish@{
-            if (conflict != null && decisions?.get(conflict) == true) {
-                val current = findFile(conflict.name)
-                check(current != null && current.uri == conflict.uri && current.contentDigest() == conflict.digest) { "${conflict.name} changed. Please select the files again." }
-                transaction.backUp(this, current, conflict.name)
-                check(output.renameTo(conflict.name)) { "Could not replace ${conflict.name}" }
-                return@publish output
-            }
-            var counter = 0
-            var name = "$base.$extension"
-            while (findFile(name) != null) {
-                counter++
-                name = "$base ($counter).$extension"
+        return {
+            val replace = conflict?.takeIf { decisions?.get(it) == true }
+            val name = if (replace != null) {
+                val current = findFile(replace.name)
+                check(current != null && current.uri == replace.uri && current.contentDigest() == replace.digest) {
+                    "${replace.name} changed. Please select the files again."
+                }
+                transaction.backUp(this, current, replace.name)
+                replace.name
+            } else {
+                var counter = 0
+                var candidate = "$base.$extension"
+                while (findFile(candidate) != null) {
+                    counter++
+                    candidate = "$base ($counter).$extension"
+                }
+                candidate
             }
             transaction.recordCreation(this, name, checkNotNull(output.name), digest)
-            if (this.uri.scheme == "file") {
+            val published = if (this.uri.scheme == "file") {
                 val targetFile = File(checkNotNull(this.uri.path), name)
                 Files.move(File(checkNotNull(output.uri.path)).toPath(), targetFile.toPath())
-                val published = checkNotNull(UniFile.fromFile(targetFile))
-                transaction.created.remove(output)
-                transaction.created += published
-                published
+                checkNotNull(UniFile.fromFile(targetFile))
             } else {
                 check(findFile(name) == null && output.renameTo(name)) { "Could not save $name" }
                 output
             }
+            transaction.staged.remove(output)
+            published
         }
     }
     val publishSrt = stage(srtTarget)

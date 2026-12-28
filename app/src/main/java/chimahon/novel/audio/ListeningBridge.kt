@@ -6,7 +6,7 @@ import androidx.compose.runtime.setValue
 
 /** Requests persist until the target chapter has a layout, including across image-only chapters. */
 internal class ListeningBridge {
-    data class FindVisibleAudioLine(val lines: List<SrtLine>, val active: Int, val ahead: Boolean, val onResult: (Int?) -> Unit)
+    data class FindVisibleAudioLine(val cues: CueIndex, val active: Int, val ahead: Boolean, val onResult: (Int?) -> Unit)
     enum class CueNavigation { HIGHLIGHT, ADVANCE, REVEAL }
     data class FollowCue(
         val text: String?,
@@ -23,6 +23,9 @@ internal class ListeningBridge {
     var cue by mutableStateOf<FollowCue?>(null)
         private set
 
+    var awaitingNextCue by mutableStateOf(false)
+        private set
+
     fun send(request: FindVisibleAudioLine) {
         find?.onResult?.invoke(null)
         find = request
@@ -30,6 +33,7 @@ internal class ListeningBridge {
 
     fun send(request: FollowCue) {
         cue?.let { it.onChapterNeeded?.invoke(it.targetUrl != null) }
+        awaitingNextCue = false
         cue = request.takeIf { it.text != null }
     }
 
@@ -43,6 +47,7 @@ internal class ListeningBridge {
         if (cue !== request) return
         // Keep the highlight on relayout, consuming navigation and its callback exactly once.
         // Replaying a failed ADVANCE as HIGHLIGHT would wrap to earlier dialogue.
+        awaitingNextCue = !matched && request.navigation == CueNavigation.ADVANCE
         if (!matched) {
             cue = null
         } else if (request.navigation != CueNavigation.HIGHLIGHT || request.onChapterNeeded != null || request.targetUrl == null) {

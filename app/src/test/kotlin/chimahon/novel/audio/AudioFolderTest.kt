@@ -3,6 +3,7 @@ package chimahon.novel.audio
 import android.net.Uri
 import android.text.TextUtils
 import chimahon.novel.data.BookImporter
+import chimahon.novel.data.audioDigest
 import chimahon.novel.source.LocalNovelFiles
 import chimahon.novel.source.LocalVolumeOrder
 import chimahon.novel.source.recoverOverwrites
@@ -178,11 +179,47 @@ class AudioFolderTest {
     }
 
     @Test
-    fun `pruning recovers an interrupted overwrite before removing extracted files`(@TempDir dir: File) {
+    fun `overwrite recovery preserves edits made after the interruption`(@TempDir dir: File) {
         val id = java.util.UUID.randomUUID()
+        File(dir, ".chimahon-audio-$id.voice.srt.backup").writeText("old before import")
+        File(dir, "voice.srt").writeText("edited after crash")
+        val folder = checkNotNull(UniFile.fromFile(dir))
+
+        File(dir, "voice (recovered 1).srt").writeText("earlier recovery")
+        repeat(2) { folder.recoverOverwrites() }
+        File(dir, "voice.srt").readText() shouldBe "edited after crash"
+        File(dir, "voice (recovered 1).srt").readText() shouldBe "earlier recovery"
+        File(dir, "voice (recovered 2).srt").readText() shouldBe "old before import"
+    }
+
+    private fun interruptedOverwrite(dir: File): AudioCopy {
+        val folder = checkNotNull(UniFile.fromFile(dir))
+        val original = File(dir, "voice.mp3").apply { writeText("original") }
+        val copy = AudioCopy()
+        copy.backUp(folder, checkNotNull(UniFile.fromFile(original)), original.name)
+        copy.recordCreation(folder, original.name, "gone.part", "unvalidated".byteInputStream().audioDigest())
+        original.writeText("unvalidated")
+        return copy
+    }
+
+    @Test
+    fun `cancellation and restart both preserve edited replacements`(@TempDir root: File) {
+        for (restart in listOf(true, false)) {
+            val dir = File(root, restart.toString()).apply { mkdir() }
+            val copy = interruptedOverwrite(dir)
+            File(dir, "voice.mp3").writeText("edited")
+            if (!restart) copy.finish()
+            checkNotNull(UniFile.fromFile(dir)).recoverOverwrites()
+            dir.list()?.toSet() shouldBe setOf("voice.mp3", "voice (recovered 1).mp3")
+            File(dir, "voice.mp3").readText() shouldBe "edited"
+            File(dir, "voice (recovered 1).mp3").readText() shouldBe "original"
+        }
+    }
+
+    @Test
+    fun `pruning recovers an interrupted overwrite before removing extracted files`(@TempDir dir: File) {
         File(dir, "Novel.epub").writeText("book")
-        File(dir, "voice.mp3").writeText("unvalidated")
-        File(dir, ".chimahon-audio-$id.voice.mp3.backup").writeText("original")
+        interruptedOverwrite(dir)
         File(dir, "page.xhtml").writeText("extracted")
         LocalNovelFiles.pruneExtractedFiles(checkNotNull(UniFile.fromFile(dir))) shouldBe true
         dir.list()?.toSet() shouldBe setOf("Novel.epub", "voice.mp3")
@@ -271,5 +308,30 @@ class AudioFolderTest {
         BookImporter.replaceLocalBook(book, incoming("recording one"), epub)
         File(book, "Novel.epub").readText() shouldBe "replacement book"
         File(book, "voice.mp3").readText() shouldBe "recording one"
+    }
+
+    @Test
+    fun `single and multiple volume layouts keep the same per EPUB playback key`(@TempDir root: File) {
+        val cache = File(root, "cache")
+        val series = File(cache, "Series").apply { mkdirs() }
+        val first = LocalNovelFiles.volumeHash("One.epub")
+        val second = LocalNovelFiles.volumeHash("Two.epub")
+        val marker = File(series, ".staged")
+        File(series, "book.epub").createNewFile()
+        marker.writeText("300:400:$first")
+        listeningKey(series, cache) shouldBe "Series/volumes/$first"
+        listeningKey(File(series, "volumes/$first"), cache) shouldBe "Series/volumes/$first"
+        listeningKey(File(series, "volumes/$second"), cache) shouldBe "Series/volumes/$second"
+        marker.writeText("300:400:$second")
+        listeningKey(series, cache) shouldBe "Series/volumes/$second"
+
+        val direct = File(root, "Series").apply { mkdirs() }
+        for (name in listOf("Two.epub", "One.mp3", "One.srt")) File(direct, name).createNewFile()
+        listeningKey(direct, cache) shouldBe "Series/volumes/$second"
+        val folder = checkNotNull(UniFile.fromFile(direct))
+        folder.discover(AudioState(), volumeHash = second) shouldBe null
+        File(direct, "Two.mp3").createNewFile()
+        File(direct, "Two.srt").createNewFile()
+        folder.discover(AudioState(), volumeHash = second)?.audioName shouldBe "Two.mp3"
     }
 }
