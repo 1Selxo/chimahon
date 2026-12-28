@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import tachiyomi.domain.library.service.AutomaticListening
 import java.io.File
+import java.io.FileNotFoundException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -160,6 +161,9 @@ class AudioFilesTest {
         val context = mockk<Context>(relaxed = true)
         every { context.applicationContext } returns context
         every { context.filesDir } returns dir
+        val resolver = mockk<ContentResolver>()
+        every { context.contentResolver } returns resolver
+        every { resolver.openInputStream(any()) } throws FileNotFoundException("Unavailable recording")
         val saved = AudioState(audioUri = "content://missing/audio", srtUri = "content://missing/subtitles")
         AudioStore.save(context, AudioStore.open("book"), saved)
 
