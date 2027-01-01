@@ -11,6 +11,8 @@ import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import eu.kanade.tachiyomi.ui.player.settings.SubtitlePreferences
+import eu.kanade.tachiyomi.ui.player.utils.MpvAudioSnapshot
+import eu.kanade.tachiyomi.ui.player.utils.readMpvAudioSnapshot
 import eu.kanade.tachiyomi.util.storage.toFFmpegReadString
 import `is`.xyz.mpv.MPVLib
 import logcat.LogPriority
@@ -35,7 +37,7 @@ internal class MediaCaptureService(
     private val getTimeSeconds: () -> Double,
     private val getOcrPaddingSeconds: () -> Double,
     private val getSubtitleAudioPaddingMillis: () -> Pair<Int, Int>,
-    private val readMpvSnapshot: () -> SentenceAudioMpvSnapshot,
+    private val readMpvSnapshot: () -> MpvAudioSnapshot = ::readMpvAudioSnapshot,
     private val prepareSentenceAudioOverride: (suspend (SentenceAudioCaptureRequest) -> AnkiSentenceAudioPreparation)? = null,
 ) {
 
@@ -195,16 +197,17 @@ internal class MediaCaptureService(
      */
     private fun activeSentenceAudioInput(
         video: Video,
-        mpv: SentenceAudioMpvSnapshot,
+        mpv: MpvAudioSnapshot,
     ): SentenceAudioInputSpec? {
         val headers = (video.headers ?: (getSource() as? AnimeHttpSource)?.headers)?.toList().orEmpty()
         val forceMpegTs = video.ffmpegStreamArgs.orEmpty().any { (name, value) ->
             name == "force_mpegts" && value == "1"
         }
-        val external = mpv.selectedExternalAudioValue?.takeIf { it.isNotBlank() }
+        val selected = mpv.tracks.find { it.id == mpv.aid }
+        val external = selected?.filename
         val candidates = buildList {
             if (external != null) add(external to true)
-            mpv.playableValue?.takeIf { it.isNotBlank() }?.let { add(it to false) }
+            mpv.path?.takeIf { it.isNotBlank() }?.let { add(it to false) }
             video.videoUrl.takeIf { it.isNotBlank() }?.let { add(it to false) }
         }
         for ((raw, isExternal) in candidates) {
@@ -225,7 +228,7 @@ internal class MediaCaptureService(
                 value = normalized.first,
                 kind = normalized.second,
                 headers = if (normalized.second == SentenceAudioInputKind.REMOTE_HTTP) headers else emptyList(),
-                audioStreamIndex = if (isExternal) null else mpv.selectedAudioFfmpegIndex,
+                audioStreamIndex = if (isExternal || external == null) selected?.ffIndex else null,
                 origin = if (isExternal) {
                     SentenceAudioInputOrigin.EXTERNAL_AUDIO
                 } else {

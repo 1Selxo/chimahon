@@ -1565,6 +1565,7 @@
     <string name="player_subtitle_sync_missing">No dialogue subtitle track found in this video.</string>
     <string name="player_subtitle_sync_no_audio">No audio track available to sync against.</string>
     <string name="player_subtitle_sync_poor_match">No reliable timing match. The original subtitles are unchanged.</string>
+    <string name="player_subtitle_sync_audio_failed">Could not read the selected audio track. The original subtitles are unchanged.</string>
     <string name="player_subtitle_sync_audio_poor_match">Could not match speech in this audio window. Try seeking to a dialogue scene.</string>
     <string name="player_subtitle_sync_failed">Could not sync subtitles. The original track is unchanged.</string>
     <string name="player_subtitle_list_primary">Primary</string>

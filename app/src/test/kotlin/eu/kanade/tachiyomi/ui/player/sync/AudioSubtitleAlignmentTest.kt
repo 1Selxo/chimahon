@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.ui.player.sync
 
+import eu.kanade.tachiyomi.ui.player.utils.AudioTrack
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -130,13 +132,20 @@ class AudioSubtitleAlignmentTest {
                 pcm[f * SileroVad.CHUNK_SAMPLES + i] = (sig * env * 32767.0).roundToInt().toShort()
             }
         }
-        val probs = vad.score(pcm)
-        assertEquals(32, probs.size)
+        val sequence = ShortArray(pcm.size * 6) { pcm[it % pcm.size] }
+        val probs = vad.score(sequence)
+        assertEquals(192, probs.size)
         // Verified against official snakers4/silero-vad v6.3 silero_vad.onnx.
         assertTrue(probs[0] < 0.05f && probs[7] < 0.05f, "expected silence at start")
         assertEquals(0.71152f, probs[8], 0.0005f)
         assertEquals(0.88970f, probs[9], 0.0005f)
-        assertTrue(probs[30] < 0.05f, "expected silence at end")
+        assertTrue(probs[30] < 0.05f, "expected silence after speech")
+        assertEquals(0.3780703f, probs[40], 0.0005f)
+        assertEquals(0.1603502f, probs[74], 0.0005f)
+        assertEquals(0.1362593f, probs[169], 0.0005f)
+        assertEquals(0.0018101f, probs[190], 0.0005f)
+        // State must be carried across chunks, then reset between independent probes.
+        assertArrayEquals(probs.copyOf(32), vad.score(pcm))
 
         assertThrows(IllegalArgumentException::class.java) {
             SileroVad.load(ByteArrayInputStream(byteArrayOf(1, 2, 3)))
@@ -171,12 +180,13 @@ class AudioSubtitleAlignmentTest {
         assertEquals("125.500", args[args.indexOf("-ss") + 1])
         assertEquals("90", args[args.indexOf("-t") + 1])
         assertEquals("0:2", args[args.indexOf("-map") + 1])
+        assertEquals("aresample=async=1:first_pts=0", args[args.indexOf("-af") + 1])
         assertEquals("s16le", args[args.indexOf("-f") + 1])
         assertEquals("16000", args[args.indexOf("-ar") + 1])
 
-        assertEquals(listOf(0.0, 120.0), audioProbeStartsSeconds(positionSec = 10.0, durationSec = 1400.0))
+        assertEquals(listOf(0.0, 180.0), audioProbeStartsSeconds(positionSec = 10.0, durationSec = 1400.0))
         assertEquals(listOf(0.0, 90.0), audioProbeStartsSeconds(positionSec = 10.0, durationSec = 180.0))
-        assertEquals(listOf(0.0, 120.0), audioProbeStartsSeconds(positionSec = 10.0, durationSec = Double.NaN))
+        assertEquals(listOf(0.0, 180.0), audioProbeStartsSeconds(positionSec = 10.0, durationSec = Double.NaN))
         assertFalse(audioProbeStartsSeconds(positionSec = 50.0, durationSec = 60.0).size > 1)
     }
 }

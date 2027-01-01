@@ -11,12 +11,13 @@ import kotlin.math.sqrt
  */
 internal object AudioSubtitleAligner {
     private const val STEP_MS = SileroVad.FRAME_MS
-    private const val MAX_OFFSET_MS = 180_000L
+    const val MAX_OFFSET_MS = 180_000L
     private const val COARSE_STRIDE = 3 // 96 ms coarse scan, refined to 32 ms
     private const val FINE_RADIUS = 6
     private const val TOP_PEAKS = 5
     private const val PEAK_EXCLUSION_STEPS = 62 // ~2.0 s
     private const val MIN_CUES = 10
+    private const val MIN_MATCHED_ONSETS = 5
     private const val MIN_FRAMES = 300 // ~9.6 s
     private const val MIN_ACTIVE_FRACTION = 0.06
     private const val MAX_ACTIVE_FRACTION = 0.92
@@ -181,7 +182,40 @@ internal object AudioSubtitleAligner {
             return null
         }
 
+        // A sharp peak can come from a single long line. Only count evidence inside the winning window.
+        val onsets = dialogue.asSequence().map { it.start / STEP_MS }
+            .filter { it >= bestStart && it < bestStart + n }
+            .distinct().take(MIN_CUES)
+        if (onsets.count() < MIN_CUES) return null
+        if (!hasDialogueSupport(subGrid, (bestStart - gridOrigin).toInt(), vadProbs)) return null
         val offsetMs = windowStartMs - bestStart * STEP_MS
         return SubtitleAlignment(listOf(SubtitleAlignment.Part(0L, 1.0, offsetMs.toDouble())))
+    }
+
+    private fun hasDialogueSupport(grid: ByteArray, firstStep: Int, speech: FloatArray): Boolean {
+        // Count each speech onset at most once, allowing for subtitle padding and VAD latency.
+        var nextSpeech = 0
+        var runs = 0
+        var matched = 0
+        var firstMatch = -1
+        var lastMatch = -1
+        for (i in speech.indices) {
+            val step = firstStep + i
+            if (step !in grid.indices || grid[step].toInt() == 0) continue
+            if (step > 0 && grid[step - 1].toInt() != 0) continue
+            runs++
+            nextSpeech = max(nextSpeech, i - 320 / STEP_MS)
+            val last = min(speech.lastIndex, i + 640 / STEP_MS)
+            while (nextSpeech <= last) {
+                val j = nextSpeech++
+                if (speech[j] < 0.5f || (j > 0 && speech[j - 1] >= 0.5f)) continue
+                if (firstMatch < 0) firstMatch = j
+                lastMatch = j
+                matched++
+                break
+            }
+        }
+        // A handful of coincident starts in a busy scene is weak evidence if most lines disagree.
+        return matched >= MIN_MATCHED_ONSETS && matched * 2 >= runs && lastMatch - firstMatch >= speech.size / 3
     }
 }

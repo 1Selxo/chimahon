@@ -17,7 +17,7 @@ import kotlin.math.tanh
  *
  * Runs the 6-layer network (periodic Hann 256-point STFT -> 4x Conv1d+ReLU -> 128-unit LSTM ->
  * 1x1 Conv+Sigmoid) directly from the MIT-licensed float32 weight asset so Android and Desktop
- * share one zero-dependency implementation with exact parity to silero_vad.onnx v6.3.
+ * share one zero-dependency implementation tested against silero_vad.onnx v6.3.
  */
 internal class SileroVad private constructor(private val weights: Weights) {
 

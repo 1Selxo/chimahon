@@ -355,7 +355,17 @@ private object DesktopFfmpegProcess {
         val exe = resolveExecutable(executableName)
         val cmd = ArrayList<String>(session.arguments.size + 1)
         cmd.add(exe)
-        cmd.addAll(session.arguments)
+        // Only the Android FFmpegKit fork has the force_mpegts HLS option.
+        // Desktop must still receive the HLS extension options and the original input URL.
+        val args = session.arguments
+        var i = 0
+        while (i < args.size) {
+            if (args[i] == "-force_mpegts" && args.getOrNull(i + 1) == "1") {
+                i += 2
+            } else {
+                cmd.add(args[i++])
+            }
+        }
 
         try {
             val pb = ProcessBuilder(cmd)

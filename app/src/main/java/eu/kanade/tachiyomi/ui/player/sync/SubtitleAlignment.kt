@@ -11,6 +11,16 @@ internal data class CueTime(val start: Long, val end: Long)
 internal class SubtitleAlignment(private val parts: List<Part>) {
     internal data class Part(val from: Long, val rate: Double, val offset: Double)
 
+    val initialOffsetMs: Double get() = parts.first().offset
+
+    // mpv applies sub-speed to both slots. Bake its inverse into our copy without changing the other track.
+    fun forPlayback(speed: Double, audioDelaySeconds: Double = 0.0): SubtitleAlignment {
+        if (speed == 1.0 && audioDelaySeconds == 0.0) return this
+        return SubtitleAlignment(
+            parts.map { it.copy(rate = it.rate / speed, offset = (it.offset + audioDelaySeconds * 1000) / speed) },
+        )
+    }
+
     fun apply(cue: CueTime): CueTime {
         // A line straddling a cut must not stretch across an entire commercial break.
         val part = parts.last { it.from <= cue.start }

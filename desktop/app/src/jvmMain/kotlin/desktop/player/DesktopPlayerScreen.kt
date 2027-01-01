@@ -186,8 +186,6 @@ import eu.kanade.tachiyomi.ui.player.getDecoderFromValue
 import eu.kanade.tachiyomi.ui.player.loader.EpisodeLoader
 import eu.kanade.tachiyomi.ui.player.loader.HosterLoader
 import eu.kanade.tachiyomi.ui.player.mining.MediaCaptureService
-import eu.kanade.tachiyomi.ui.player.mining.SentenceAudioMpvPropertyReader
-import eu.kanade.tachiyomi.ui.player.mining.SentenceAudioMpvSnapshotReader
 import eu.kanade.tachiyomi.ui.player.settings.AdvancedPlayerPreferences
 import eu.kanade.tachiyomi.ui.player.settings.AudioChannels
 import eu.kanade.tachiyomi.ui.player.settings.AudioPreferences
@@ -233,6 +231,7 @@ import eu.kanade.tachiyomi.ui.player.utils.JimakuMediaGuess
 import eu.kanade.tachiyomi.ui.player.utils.displayName
 import eu.kanade.tachiyomi.ui.player.utils.guessJimakuMedia
 import eu.kanade.tachiyomi.ui.player.utils.matchedSubtitleFiles
+import eu.kanade.tachiyomi.ui.player.utils.readTiming
 import eu.kanade.tachiyomi.ui.player.utils.selectJimakuEntries
 import eu.kanade.tachiyomi.ui.reader.viewer.OcrLookupPopup
 import eu.kanade.tachiyomi.ui.reader.viewer.extractOcrLookupString
@@ -720,12 +719,6 @@ fun DesktopPlayerScreen(
             getSubtitleAudioPaddingMillis = {
                 subtitlePreferences.subtitleAudioPaddingBeforeMillis().get() to
                     subtitlePreferences.subtitleAudioPaddingAfterMillis().get()
-            },
-            readMpvSnapshot = {
-                SentenceAudioMpvSnapshotReader(object : SentenceAudioMpvPropertyReader {
-                    override fun string(name: String): String? = MPVLib.getPropertyString(name)
-                    override fun int(name: String): Int? = MPVLib.getPropertyInt(name)
-                }).read()
             },
         )
     }
@@ -2385,26 +2378,7 @@ fun DesktopPlayerScreen(
     }
 
     val subtitleListTiming = remember(subtitleListTrack, speed, mpvInitialized, timePos.toInt()) {
-        if (subtitleListTrack == SubtitleListTrack.Secondary) {
-            val delay = if (mpvInitialized) {
-                runCatching { MPVLib.getPropertyDouble("secondary-sub-delay") }.getOrNull()?.takeIf { it.isFinite() } ?: 0.0
-            } else {
-                0.0
-            }
-            SubtitleListTiming(speed = 1.0, delaySeconds = delay)
-        } else {
-            val subSpd = if (mpvInitialized) {
-                runCatching { MPVLib.getPropertyDouble("sub-speed") }.getOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: 1.0
-            } else {
-                1.0
-            }
-            val delay = if (mpvInitialized) {
-                runCatching { MPVLib.getPropertyDouble("sub-delay") }.getOrNull()?.takeIf { it.isFinite() } ?: 0.0
-            } else {
-                0.0
-            }
-            SubtitleListTiming(speed = subSpd, delaySeconds = delay)
-        }
+        if (mpvInitialized) subtitleListTrack.readTiming() else SubtitleListTiming()
     }
 
     val activeCueMatch = remember(subtitleCues, timePos, maxSubtitleCueDurationSeconds, subtitleListTiming, mpvInitialized) {

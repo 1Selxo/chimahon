@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.player.sync
 
+import eu.kanade.tachiyomi.ui.player.utils.AudioTrack
 import eu.kanade.tachiyomi.ui.player.utils.isImageSubtitleCodec
 import java.io.File
 import java.net.URI
@@ -69,13 +70,6 @@ internal fun String.localPath(): String? = when {
     else -> null
 }
 
-internal data class AudioTrack(
-    val id: Int,
-    val filename: String? = null,
-    val external: Boolean = filename != null,
-    val ffIndex: Int? = null,
-)
-
 internal data class AudioSource(val input: String, val map: String)
 
 internal fun selectedAudioSource(
@@ -83,46 +77,72 @@ internal fun selectedAudioSource(
     selectedAid: Int?,
     videoInput: String?,
 ): AudioSource? {
-    var ordinal = 0
-    var fallback: AudioSource? = null
-    for (track in tracks) {
-        val source = if (track.external) {
-            track.filename?.let { AudioSource(it, "0:a:0") }
-        } else {
-            val map = track.ffIndex?.takeIf { it >= 0 }?.let { "0:$it" } ?: "0:a:$ordinal"
-            ordinal++
-            videoInput?.let { AudioSource(it, map) }
+    // Only fall back when mpv has no selection. Never substitute a different dub for a known ID.
+    val track = if (selectedAid == null) {
+        tracks.firstOrNull { if (it.external) it.filename != null else videoInput != null }
+    } else {
+        tracks.find { it.id == selectedAid }
+    } ?: return null
+    val input = (if (track.external) track.filename else videoInput) ?: return null
+    val map = track.ffIndex?.takeIf { it >= 0 }?.let { "0:$it" } ?: run {
+        // FFmpeg audio ordinals are relative to one input, including for multi-stream sidecars.
+        val ordinal = tracks.takeWhile { it.id != track.id }.count {
+            it.external == track.external && it.filename == track.filename
         }
-        if (source != null) {
-            if (track.id == selectedAid) return source
-            if (fallback == null) fallback = source
-        }
+        "0:a:$ordinal"
     }
-    return fallback
+    return AudioSource(input, map)
 }
 
-internal fun audioProbeStartsSeconds(positionSec: Double, durationSec: Double, windowSec: Int = 90): List<Double> {
-    val validDuration = durationSec.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
-    val maxStart = if (validDuration > windowSec) validDuration - windowSec else 0.0
-    val clampedPos = positionSec.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
-    val primary = if (validDuration > 0.0) {
-        (clampedPos - windowSec / 2.0).coerceIn(0.0, maxStart)
-    } else {
-        (clampedPos - windowSec / 2.0).coerceAtLeast(0.0)
+internal const val AUDIO_WINDOW_SECONDS = 90
+
+internal suspend fun matchAudioProbes(
+    positionSec: Double,
+    durationSec: Double,
+    automatic: Boolean,
+    probe: suspend (Double) -> SubtitleAlignment?,
+): SubtitleAlignment? {
+    val confirm = automatic && durationSec.isFinite() && durationSec >= 3 * AUDIO_WINDOW_SECONDS
+    var first: SubtitleAlignment? = null
+    for (start in audioProbeStartsSeconds(positionSec, durationSec, confirm)) {
+        val match = probe(start) ?: continue
+        if (!confirm) return match
+        if (first != null) {
+            // Reject a shared opening, a different cut or significant drift between scenes.
+            return first.takeIf { abs(it.initialOffsetMs - match.initialOffsetMs) <= 250 }
+        }
+        first = match
     }
-    val secondary = if (validDuration <= 0.0) {
-        primary + 120.0
+    return null
+}
+
+internal fun audioProbeStartsSeconds(
+    positionSec: Double,
+    durationSec: Double,
+    confirm: Boolean = false,
+): List<Double> {
+    val duration = durationSec.takeIf { it.isFinite() && it > 0.0 }
+    val maxStart = duration?.minus(AUDIO_WINDOW_SECONDS)?.coerceAtLeast(0.0) ?: Double.MAX_VALUE
+    val position = positionSec.takeIf { it.isFinite() } ?: 0.0
+    val primary = (position - AUDIO_WINDOW_SECONDS / 2.0).coerceIn(0.0, maxStart)
+    // A probe at zero cannot see a positive three-minute shift. Retry far enough inside either edge.
+    val inset = AudioSubtitleAligner.MAX_OFFSET_MS / 1000.0
+    val retry = if (primary <= maxStart / 2) {
+        maxOf(primary + 120.0, inset).coerceAtMost(maxStart)
     } else {
-        listOf(
-            (primary + 120.0).coerceAtMost(maxStart),
-            (primary - 120.0).coerceAtLeast(0.0),
-        ).firstOrNull { abs(it - primary) >= 30.0 }
+        minOf(primary - 120.0, maxStart - inset).coerceAtLeast(0.0)
     }
-    return if (secondary != null && abs(secondary - primary) >= 30.0) {
-        listOf(primary, secondary)
-    } else {
-        listOf(primary)
+    if (confirm && duration != null) {
+        // Check another scene, away from a potentially shared opening or ending.
+        val far = if (primary <= maxStart / 2) maxStart * 0.75 else maxStart * 0.25
+        val other = if (abs(far - primary) >= AUDIO_WINDOW_SECONDS) far else retry
+        return buildList {
+            add(primary)
+            add(other)
+            if (abs(retry - other) >= AUDIO_WINDOW_SECONDS) add(retry)
+        }
     }
+    return if (abs(retry - primary) >= 30.0) listOf(primary, retry) else listOf(primary)
 }
 
 private fun MutableList<String>.addInputArgs(
@@ -180,5 +200,7 @@ internal fun audioExtractionArgs(
         addAll(listOf("-ss", String.format(Locale.ROOT, "%.3f", startSeconds)))
     }
     addAll(listOf("-i", input, "-map", map, "-vn", "-sn", "-dn", "-t", durationSeconds.toString()))
+    // Raw PCM carries no PTS. Pad a late first packet and preserve gaps relative to the seek point.
+    addAll(listOf("-af", "aresample=async=1:first_pts=0"))
     addAll(listOf("-ac", "1", "-ar", SileroVad.SAMPLE_RATE.toString(), "-f", "s16le", "-fs", "6291456", "-y", output))
 }.toTypedArray()
